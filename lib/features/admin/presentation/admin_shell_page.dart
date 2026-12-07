@@ -41,8 +41,9 @@ class _AdminShellPageState extends State<AdminShellPage> {
             context.read<AdminBloc>().add(const AdminClearFeedback());
           }
         },
-        child: Scaffold(
-          appBar: AppBar(
+        child: Builder(
+          builder: (context) => Scaffold(
+            appBar: AppBar(
             leading: IconButton(
               icon: const Icon(Icons.logout_rounded),
               tooltip: 'Logout',
@@ -112,6 +113,7 @@ class _AdminShellPageState extends State<AdminShellPage> {
               ),
             ],
           ),
+        ),
         ),
       ),
     );

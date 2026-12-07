@@ -41,8 +41,9 @@ class _ConsumerShellPageState extends State<ConsumerShellPage> {
             context.read<ConsumerBloc>().add(const ConsumerClearTransient());
           }
         },
-        child: Scaffold(
-          appBar: AppBar(
+        child: Builder(
+          builder: (context) => Scaffold(
+            appBar: AppBar(
             leading: IconButton(
               icon: const Icon(Icons.menu_rounded),
               onPressed: () => _showQuickMenu(context),
@@ -133,6 +134,7 @@ class _ConsumerShellPageState extends State<ConsumerShellPage> {
               ),
             ],
           ),
+        ),
         ),
       ),
     );

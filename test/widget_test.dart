@@ -50,5 +50,18 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('Login with Phone'), findsOneWidget);
+
+    // Log in as Admin and verify AppBar Tomorrow's Demand button opens cleanly
+    await tester.ensureVisible(find.text('Admin (Full Access)'));
+    await tester.tap(find.text('Admin (Full Access)'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('Admin Panel'), findsOneWidget);
+
+    await tester.tap(find.byTooltip("Tomorrow's Demand"));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('Procurement & Packing Sheet'), findsOneWidget);
   });
 }
