@@ -1,0 +1,174 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import '../../../app/theme/app_colors.dart';
+import '../../../core/models/app_settings.dart';
+import '../bloc/admin_bloc.dart';
+
+class AdminSettingsPage extends StatefulWidget {
+  const AdminSettingsPage({super.key});
+
+  @override
+  State<AdminSettingsPage> createState() => _AdminSettingsPageState();
+}
+
+class _AdminSettingsPageState extends State<AdminSettingsPage> {
+  late int _cutoffHour;
+  late int _cutoffMinute;
+  late int _lockoutHour;
+  late int _lockoutMinute;
+  late int _graceMins;
+  bool _initialized = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Cutoff & Lockout Settings')),
+      body: BlocBuilder<AdminBloc, AdminState>(
+        builder: (context, state) {
+          if (!_initialized) {
+            _cutoffHour = state.settings.cutoffHourIst;
+            _cutoffMinute = state.settings.cutoffMinuteIst;
+            _lockoutHour = state.settings.lockoutHourIst;
+            _lockoutMinute = state.settings.lockoutMinuteIst;
+            _graceMins = state.settings.offlineGraceMinutes;
+            _initialized = true;
+          }
+
+          return ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Operational Windows (IST)',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.navyBlue,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Nightly Order Cutoff (IST)'),
+                        subtitle: const Text(
+                            'Changes after this time apply from day after tomorrow'),
+                        trailing: Text(
+                          '${_cutoffHour.toString().padLeft(2, '0')}:${_cutoffMinute.toString().padLeft(2, '0')}',
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.navyBlue,
+                          ),
+                        ),
+                        onTap: () async {
+                          final picked = await showTimePicker(
+                            context: context,
+                            initialTime: TimeOfDay(
+                                hour: _cutoffHour, minute: _cutoffMinute),
+                          );
+                          if (picked != null) {
+                            setState(() {
+                              _cutoffHour = picked.hour;
+                              _cutoffMinute = picked.minute;
+                            });
+                          }
+                        },
+                      ),
+                      const Divider(),
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Morning Rider Lockout (IST)'),
+                        subtitle: const Text(
+                            'Riders cannot mark deliveries after this time'),
+                        trailing: Text(
+                          '${_lockoutHour.toString().padLeft(2, '0')}:${_lockoutMinute.toString().padLeft(2, '0')}',
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.navyBlue,
+                          ),
+                        ),
+                        onTap: () async {
+                          final picked = await showTimePicker(
+                            context: context,
+                            initialTime: TimeOfDay(
+                                hour: _lockoutHour, minute: _lockoutMinute),
+                          );
+                          if (picked != null) {
+                            setState(() {
+                              _lockoutHour = picked.hour;
+                              _lockoutMinute = picked.minute;
+                            });
+                          }
+                        },
+                      ),
+                      const Divider(),
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Offline Sync Grace Window'),
+                        subtitle: const Text(
+                            'Max minutes past lockout for pre-lockout offline proof'),
+                        trailing: Text(
+                          '$_graceMins min',
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.navyBlue,
+                          ),
+                        ),
+                      ),
+                      Slider(
+                        value: _graceMins.toDouble(),
+                        min: 10,
+                        max: 60,
+                        divisions: 5,
+                        label: '$_graceMins min',
+                        activeColor: AppColors.navyBlue,
+                        onChanged: (v) =>
+                            setState(() => _graceMins = v.round()),
+                      ),
+                      const SizedBox(height: 12),
+                      ElevatedButton(
+                        onPressed: () {
+                          context.read<AdminBloc>().add(
+                                AdminSettingsUpdated(
+                                  AppSettings(
+                                    cutoffHourIst: _cutoffHour,
+                                    cutoffMinuteIst: _cutoffMinute,
+                                    lockoutHourIst: _lockoutHour,
+                                    lockoutMinuteIst: _lockoutMinute,
+                                    offlineGraceMinutes: _graceMins,
+                                  ),
+                                ),
+                              );
+                        },
+                        child: const Text('Save Operational Settings'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              OutlinedButton.icon(
+                onPressed: () => context
+                    .read<AdminBloc>()
+                    .add(const AdminLockoutSweepTriggered()),
+                icon: const Icon(Icons.lock_clock_rounded,
+                    color: AppColors.errorRed),
+                label: const Text(
+                  'Run Morning Lockout Sweep Now',
+                  style: TextStyle(color: AppColors.errorRed),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
