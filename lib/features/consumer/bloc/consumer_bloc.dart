@@ -345,63 +345,94 @@ class ConsumerBloc extends Bloc<ConsumerEvent, ConsumerState> {
       ConsumerSkipDateToggled event, Emitter<ConsumerState> emit) async {
     if (_userId == null) return;
     emit(state.copyWith(isBusy: true, clearFeedback: true));
-    final res = await _repository.toggleSkipDate(
-      userId: _userId!,
-      targetDate: event.targetDate,
-      isSkipped: event.isSkipped,
-    );
-    emit(state.copyWith(
-      isBusy: false,
-      feedbackMessage: res.message,
-      isError: !res.ok,
-    ));
+    try {
+      final res = await _repository.toggleSkipDate(
+        userId: _userId!,
+        targetDate: event.targetDate,
+        isSkipped: event.isSkipped,
+      );
+      emit(state.copyWith(
+        isBusy: false,
+        feedbackMessage: res.message,
+        isError: !res.ok,
+      ));
+    } catch (e) {
+      emit(state.copyWith(
+        isBusy: false,
+        feedbackMessage: e.toString(),
+        isError: true,
+      ));
+    }
   }
 
   Future<void> _onAddonAdded(
       ConsumerAddonAdded event, Emitter<ConsumerState> emit) async {
     if (_userId == null) return;
     emit(state.copyWith(isBusy: true, clearFeedback: true));
-    final res = await _repository.addOneTimeAddon(
-      userId: _userId!,
-      targetDate: event.targetDate,
-      productId: event.productId,
-      quantity: event.quantity,
-    );
-    emit(state.copyWith(
-      isBusy: false,
-      feedbackMessage: res.message,
-      isError: !res.ok,
-    ));
+    try {
+      final res = await _repository.addOneTimeAddon(
+        userId: _userId!,
+        targetDate: event.targetDate,
+        productId: event.productId,
+        quantity: event.quantity,
+      );
+      emit(state.copyWith(
+        isBusy: false,
+        feedbackMessage: res.message,
+        isError: !res.ok,
+      ));
+    } catch (e) {
+      emit(state.copyWith(
+        isBusy: false,
+        feedbackMessage: e.toString(),
+        isError: true,
+      ));
+    }
   }
 
   Future<void> _onInstructionsUpdated(
       ConsumerInstructionsUpdated event, Emitter<ConsumerState> emit) async {
     if (_userId == null) return;
-    await _repository.updateDeliveryInstructions(_userId!, event.instructions);
-    emit(state.copyWith(
-      feedbackMessage: 'Delivery instructions updated.',
-      isError: false,
-    ));
+    try {
+      await _repository.updateDeliveryInstructions(_userId!, event.instructions);
+      emit(state.copyWith(
+        feedbackMessage: 'Delivery instructions updated.',
+        isError: false,
+      ));
+    } catch (e) {
+      emit(state.copyWith(
+        feedbackMessage: e.toString(),
+        isError: true,
+      ));
+    }
   }
 
   Future<void> _onComplaintSubmitted(
       ConsumerComplaintSubmitted event, Emitter<ConsumerState> emit) async {
     if (_userId == null || state.user == null) return;
     emit(state.copyWith(isBusy: true, clearFeedback: true));
-    await _repository.submitComplaint(
-      userId: _userId!,
-      customerName: state.user!.name,
-      deliveryId: event.deliveryId,
-      deliveryDate: event.deliveryDate,
-      category: event.category,
-      description: event.description,
-      photoUrl: event.photoUrl,
-    );
-    emit(state.copyWith(
-      isBusy: false,
-      feedbackMessage: 'Complaint submitted to support team.',
-      isError: false,
-    ));
+    try {
+      await _repository.submitComplaint(
+        userId: _userId!,
+        customerName: state.user!.name,
+        deliveryId: event.deliveryId,
+        deliveryDate: event.deliveryDate,
+        category: event.category,
+        description: event.description,
+        photoUrl: event.photoUrl,
+      );
+      emit(state.copyWith(
+        isBusy: false,
+        feedbackMessage: 'Complaint submitted to support team.',
+        isError: false,
+      ));
+    } catch (e) {
+      emit(state.copyWith(
+        isBusy: false,
+        feedbackMessage: e.toString(),
+        isError: true,
+      ));
+    }
   }
 
   Future<void> _onOrderRequested(
@@ -428,17 +459,25 @@ class ConsumerBloc extends Bloc<ConsumerEvent, ConsumerState> {
       ConsumerRazorpayPaymentVerified event, Emitter<ConsumerState> emit) async {
     if (_userId == null) return;
     emit(state.copyWith(isBusy: true, clearOrder: true));
-    final res = await _repository.verifyRazorpayPayment(
-      userId: _userId!,
-      orderId: event.orderId,
-      paymentId: event.paymentId,
-      signature: event.signature,
-    );
-    emit(state.copyWith(
-      isBusy: false,
-      feedbackMessage: res.message,
-      isError: !res.ok,
-    ));
+    try {
+      final res = await _repository.verifyRazorpayPayment(
+        userId: _userId!,
+        orderId: event.orderId,
+        paymentId: event.paymentId,
+        signature: event.signature,
+      );
+      emit(state.copyWith(
+        isBusy: false,
+        feedbackMessage: res.message,
+        isError: !res.ok,
+      ));
+    } catch (e) {
+      emit(state.copyWith(
+        isBusy: false,
+        feedbackMessage: e.toString(),
+        isError: true,
+      ));
+    }
   }
 
   void _onClearTransient(

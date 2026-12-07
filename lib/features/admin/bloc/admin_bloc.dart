@@ -387,12 +387,20 @@ class AdminBloc extends Bloc<AdminEvent, AdminState> {
 
   Future<void> _onReseedDemo(
       AdminReseedDemoRequested event, Emitter<AdminState> emit) async {
-    await _repository.reseedDemoData();
-    emit(state.copyWith(
-      feedbackMessage:
-          'Firebase Firestore seeded with 6 products, 20 customers, 2 riders & 7 days history!',
-      isError: false,
-    ));
+    try {
+      await _repository.reseedDemoData();
+      emit(state.copyWith(
+        feedbackMessage:
+            'Firebase Firestore seeded with 6 products, 20 customers, 2 riders & 7 days history!',
+        isError: false,
+      ));
+    } catch (e) {
+      emit(state.copyWith(
+        feedbackMessage:
+            'Firestore seed blocked: enable Cloud Firestore & Anonymous Auth in Firebase Console (${e.toString()}).',
+        isError: true,
+      ));
+    }
   }
 
   void _onClearFeedback(AdminClearFeedback event, Emitter<AdminState> emit) {
