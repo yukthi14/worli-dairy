@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../app/theme/app_colors.dart';
-import '../../../core/config/app_config.dart';
 import '../../../core/models/user_profile.dart';
 import '../../../core/widgets/dairy_widgets.dart';
 import '../bloc/auth_bloc.dart';
@@ -16,7 +15,7 @@ class LoginPage extends StatefulWidget {
 class _LoginPageState extends State<LoginPage> {
   UserRole _selectedRole = UserRole.consumer;
   final _phoneController = TextEditingController(text: '+919800000001');
-  final _otpController = TextEditingController(text: AppConfig.mockOtp);
+  final _otpController = TextEditingController();
   bool _showOtpStep = false;
 
   @override
@@ -30,6 +29,7 @@ class _LoginPageState extends State<LoginPage> {
     setState(() {
       _selectedRole = role;
       _showOtpStep = false;
+      _otpController.clear();
       switch (role) {
         case UserRole.consumer:
           _phoneController.text = '+919800000001';
@@ -86,7 +86,8 @@ class _LoginPageState extends State<LoginPage> {
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 440),
                 child: SingleChildScrollView(
-                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -107,7 +108,8 @@ class _LoginPageState extends State<LoginPage> {
                                 onTap: () => _selectRole(role),
                                 child: AnimatedContainer(
                                   duration: const Duration(milliseconds: 180),
-                                  padding: const EdgeInsets.symmetric(vertical: 10),
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 10),
                                   decoration: BoxDecoration(
                                     color: active
                                         ? AppColors.navyBlue
@@ -153,7 +155,7 @@ class _LoginPageState extends State<LoginPage> {
                           controller: _otpController,
                           keyboardType: TextInputType.number,
                           decoration: const InputDecoration(
-                            labelText: 'OTP (Test OTP: 123456)',
+                            labelText: 'Enter OTP',
                             prefixIcon: Icon(Icons.lock_outline_rounded,
                                 color: AppColors.navyBlue),
                           ),
@@ -188,116 +190,12 @@ class _LoginPageState extends State<LoginPage> {
                                   : 'Login'),
                         ),
                       ),
-                      const SizedBox(height: 14),
-                      const Text(
-                        'By continuing, you agree to our Terms & Conditions',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(height: 28),
-                      Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: AppColors.lightBlue,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: AppColors.lightBlueBorder),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'Quick Reviewer Test Logins (OTP: 123456)',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.navyBlue,
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: [
-                                _DemoChip(
-                                  label: 'Consumer (Active)',
-                                  onTap: () => context.read<AuthBloc>().add(
-                                        const AuthPhoneOtpSubmitted(
-                                          phone: '+919800000001',
-                                          otp: AppConfig.mockOtp,
-                                        ),
-                                      ),
-                                ),
-                                _DemoChip(
-                                  label: 'Consumer (New)',
-                                  onTap: () => context.read<AuthBloc>().add(
-                                        const AuthPhoneOtpSubmitted(
-                                          phone: '+919800000002',
-                                          otp: AppConfig.mockOtp,
-                                        ),
-                                      ),
-                                ),
-                                _DemoChip(
-                                  label: 'Rider (Route Today)',
-                                  onTap: () => context.read<AuthBloc>().add(
-                                        const AuthPhoneOtpSubmitted(
-                                          phone: '+919900000002',
-                                          otp: AppConfig.mockOtp,
-                                        ),
-                                      ),
-                                ),
-                                _DemoChip(
-                                  label: 'Admin (Full Access)',
-                                  onTap: () => context.read<AuthBloc>().add(
-                                        const AuthPhoneOtpSubmitted(
-                                          phone: '+919900000001',
-                                          otp: AppConfig.mockOtp,
-                                        ),
-                                      ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
                     ],
                   ),
                 ),
               ),
             );
           },
-        ),
-      ),
-    );
-  }
-}
-
-class _DemoChip extends StatelessWidget {
-  const _DemoChip({required this.label, required this.onTap});
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-        decoration: BoxDecoration(
-          color: AppColors.white,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: AppColors.lightBlueBorder),
-        ),
-        child: Text(
-          label,
-          style: const TextStyle(
-            fontSize: 11.5,
-            fontWeight: FontWeight.w600,
-            color: AppColors.navyBlue,
-          ),
         ),
       ),
     );

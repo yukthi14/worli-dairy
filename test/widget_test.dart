@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:worli_dairy/app/app.dart';
@@ -20,9 +21,16 @@ void main() {
 
     expect(find.text('Dairy Delivery App'), findsOneWidget);
     expect(find.text('Login with Phone'), findsOneWidget);
+    expect(find.text('Quick Reviewer Test Logins (OTP: 123456)'), findsNothing);
+    expect(find.textContaining('Terms & Conditions'), findsNothing);
 
-    await tester.ensureVisible(find.text('Consumer (Active)'));
-    await tester.tap(find.text('Consumer (Active)'));
+    await tester.tap(find.text('Login with Phone'));
+    await tester.pump();
+    expect(find.text('Enter OTP'), findsOneWidget);
+    expect(find.textContaining('Test OTP'), findsNothing);
+
+    await tester.enterText(find.widgetWithText(TextField, 'Enter OTP'), '123456');
+    await tester.tap(find.text('Verify OTP & Continue'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
     await tester.pump(const Duration(milliseconds: 200));
@@ -53,8 +61,12 @@ void main() {
     expect(find.text('Login with Phone'), findsOneWidget);
 
     // Log in as Admin and verify AppBar Tomorrow's Demand button opens cleanly
-    await tester.ensureVisible(find.text('Admin (Full Access)'));
-    await tester.tap(find.text('Admin (Full Access)'));
+    await tester.tap(find.text('Admin'));
+    await tester.pump();
+    await tester.tap(find.text('Login'));
+    await tester.pump();
+    await tester.enterText(find.widgetWithText(TextField, 'Enter OTP'), '123456');
+    await tester.tap(find.text('Verify OTP & Continue'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
     await tester.pump(const Duration(milliseconds: 200));
