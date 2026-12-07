@@ -66,7 +66,7 @@ class _WalletPageState extends State<WalletPage> {
             userPhone: user.phone,
             description: order.previewBonusInr > 0
                 ? 'Wallet Recharge + ₹${order.previewBonusInr.toInt()} Offer Bonus'
-                : 'DairyDelight Wallet Recharge',
+                : 'Dairy Delivery App Wallet Recharge',
             onCompleted: (result) {
               if (result.success) {
                 bloc.add(

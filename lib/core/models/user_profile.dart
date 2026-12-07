@@ -56,7 +56,7 @@ class UserProfile extends Equatable {
     final rawUsed = (map['usedOfferCounts'] as Map<String, dynamic>?) ?? {};
     return UserProfile(
       uid: map['uid'] as String? ?? '',
-      name: map['name'] as String? ?? 'DairyDelight User',
+      name: map['name'] as String? ?? 'Dairy Delivery User',
       phone: map['phone'] as String? ?? '',
       email: map['email'] as String?,
       role: role,

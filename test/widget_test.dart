@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:worli_dairy/app/app.dart';
@@ -11,16 +10,17 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  testWidgets('Renders DairyDelight login, logs into Consumer Home, and confirms logout',
+  testWidgets('Renders Dairy Delivery App login, logs into Consumer Home, and confirms logout',
       (WidgetTester tester) async {
     final repo = LocalDairyRepository();
     await tester.pumpWidget(DairyDelightApp(repository: repo));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
-    expect(find.text('DairyDelight'), findsOneWidget);
+    expect(find.text('Dairy Delivery App'), findsOneWidget);
     expect(find.text('Login with Phone'), findsOneWidget);
 
+    await tester.ensureVisible(find.text('Consumer (Active)'));
     await tester.tap(find.text('Consumer (Active)'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));

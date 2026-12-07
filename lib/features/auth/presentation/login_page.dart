@@ -56,10 +56,10 @@ class _LoginPageState extends State<LoginPage> {
   @override
   Widget build(BuildContext context) {
     final title = _selectedRole == UserRole.rider
-        ? 'DairyDelight Rider'
+        ? 'Dairy Delivery App • Rider'
         : (_selectedRole == UserRole.admin
-            ? 'DairyDelight Admin'
-            : 'DairyDelight');
+            ? 'Dairy Delivery App • Admin'
+            : 'Dairy Delivery App');
     final subtitle = _selectedRole == UserRole.rider
         ? 'Powering fresh deliveries every morning'
         : (_selectedRole == UserRole.admin

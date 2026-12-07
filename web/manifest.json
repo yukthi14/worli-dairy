@@ -1,6 +1,6 @@
 {
-    "name": "worli_dairy",
-    "short_name": "worli_dairy",
+    "name": "Dairy Delivery App",
+    "short_name": "Dairy Delivery",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",

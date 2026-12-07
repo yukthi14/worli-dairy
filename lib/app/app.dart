@@ -47,7 +47,7 @@ class _DairyDelightAppState extends State<DairyDelightApp> {
           },
           child: MaterialApp(
             navigatorKey: _navigatorKey,
-            title: 'DairyDelight',
+            title: 'Dairy Delivery App',
             debugShowCheckedModeBanner: false,
             theme: AppTheme.lightTheme,
             home: BlocBuilder<AuthBloc, AuthState>(

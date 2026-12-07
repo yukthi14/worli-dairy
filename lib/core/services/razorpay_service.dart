@@ -74,7 +74,7 @@ class RazorpayService {
     _razorpay!.open({
       'key': keyId,
       'amount': amountPaise,
-      'name': 'DairyDelight',
+      'name': 'Dairy Delivery App',
       'order_id': orderId,
       'description': description,
       'prefill': {

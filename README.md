@@ -1,4 +1,4 @@
-# DairyDelight — Daily Milk Subscription & Delivery Mobile App
+# Dairy Delivery App — Daily Milk Subscription & Delivery Mobile App
 
 A multi-role Flutter + Firebase mobile application (**Consumer**, **Rider**, and **Admin Panel**) built with **BLoC architecture** (`flutter_bloc`), IST (`Asia/Kolkata`) server-timestamp enforcement, offline-first rider sync, and Razorpay Test Mode wallet recharges.
 

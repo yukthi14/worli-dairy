@@ -25,7 +25,7 @@ Future<void> showLogoutConfirmationDialog(BuildContext context) async {
         ],
       ),
       content: const Text(
-        'Are you sure you want to log out of DairyDelight?',
+        'Are you sure you want to log out of Dairy Delivery App?',
         style: TextStyle(color: AppColors.textSecondary, fontSize: 14),
       ),
       actions: [
