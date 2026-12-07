@@ -145,28 +145,6 @@ class _RiderHomePageState extends State<RiderHomePage> {
                                   : AppColors.navyBlue,
                             ),
                             const SizedBox(height: 12),
-                            // Map preview for the active / next stop
-                            if (stops.isNotEmpty) ...[
-                              Builder(
-                                builder: (ctx) {
-                                  final focusStop = stops.firstWhere(
-                                    (s) => s.status == DeliveryStatus.pending,
-                                    orElse: () => stops.first,
-                                  );
-                                  return RouteMapPreviewCard(
-                                    stop: focusStop,
-                                    height: 165,
-                                    onTap: () => Navigator.of(ctx).push(
-                                      MaterialPageRoute<void>(
-                                        builder: (_) =>
-                                            NavigationPage(stop: focusStop),
-                                      ),
-                                    ),
-                                  );
-                                },
-                              ),
-                              const SizedBox(height: 12),
-                            ],
                             // Load summary at shift start
                             Card(
                               child: Column(

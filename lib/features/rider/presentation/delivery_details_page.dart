@@ -103,10 +103,30 @@ class _DeliveryDetailsPageState extends State<DeliveryDetailsPage> {
           body: ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              // Interactive Route Map Preview right on Delivery Details
-              RouteMapPreviewCard(
-                stop: stop,
-                height: 170,
+              // Doorstep / Stop header card matching wireframe
+              Container(
+                height: 130,
+                decoration: BoxDecoration(
+                  color: AppColors.navyBlue,
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.door_front_door_rounded,
+                          size: 46, color: AppColors.white),
+                      const SizedBox(height: 8),
+                      Text(
+                        stop.neighborhood,
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
               const SizedBox(height: 12),
               if (isLocked && isPending)
@@ -206,7 +226,7 @@ class _DeliveryDetailsPageState extends State<DeliveryDetailsPage> {
                       ElevatedButton.icon(
                         onPressed: () => openStopInMaps(context, stop),
                         icon: const Icon(Icons.directions_rounded),
-                        label: const Text('Open in Google Maps'),
+                        label: const Text('Open in Maps'),
                       ),
                     ],
                   ),
