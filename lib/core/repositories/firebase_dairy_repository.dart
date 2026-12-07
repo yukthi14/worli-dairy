@@ -968,9 +968,13 @@ class FirebaseDairyRepository implements DairyRepository {
       }
       final stop = DeliveryStop.fromMap(delSnap.data()!);
 
+      final isSweepOnly =
+          stop.status == DeliveryStatus.notDelivered &&
+          stop.notDeliveredReason == NotDeliveredReason.missedDeliveryWindow &&
+          offlineCapturedAtIso != null;
       if (stop.syncedActionId == actionId ||
           stop.status == DeliveryStatus.delivered ||
-          stop.status == DeliveryStatus.notDelivered) {
+          (stop.status == DeliveryStatus.notDelivered && !isSweepOnly)) {
         return SyncBatchItemResult(actionId: actionId, status: 'duplicate');
       }
 
@@ -1441,6 +1445,11 @@ class FirebaseDairyRepository implements DairyRepository {
   Future<int> runLockoutSweep(String dateStr) async {
     if (!_firestoreWritable) {
       return _fallback.runLockoutSweep(dateStr);
+    }
+    final serverUtc = await _serverNowUtc();
+    final settings = await _fetchSettings();
+    if (!IstClock.isAfterLockout(settings, overrideUtc: serverUtc)) {
+      return 0;
     }
     final pending = await _db
         .collection('deliveries')

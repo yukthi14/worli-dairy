@@ -580,9 +580,13 @@ class LocalDairyRepository implements DairyRepository {
     }
 
     final stop = _deliveries[idx];
+    final isSweepOverride =
+        stop.status == DeliveryStatus.notDelivered &&
+        stop.notDeliveredReason == NotDeliveredReason.missedDeliveryWindow &&
+        offlineCapturedAtIso != null;
     if (stop.syncedActionId == actionId ||
         stop.status == DeliveryStatus.delivered ||
-        stop.status == DeliveryStatus.notDelivered) {
+        (stop.status == DeliveryStatus.notDelivered && !isSweepOverride)) {
       return SyncBatchItemResult(actionId: actionId, status: 'duplicate');
     }
 

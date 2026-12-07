@@ -1,9 +1,13 @@
+import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:image_picker/image_picker.dart';
 import '../../../app/theme/app_colors.dart';
 import '../../../core/models/delivery_stop.dart';
 import '../../../core/services/ist_clock.dart';
+import '../../../core/widgets/dairy_widgets.dart';
 import '../bloc/rider_bloc.dart';
 import 'delivery_proof_page.dart';
 import 'navigation_page.dart';
@@ -19,6 +23,8 @@ class DeliveryDetailsPage extends StatefulWidget {
 class _DeliveryDetailsPageState extends State<DeliveryDetailsPage> {
   int _bottlesCollected = 0;
   final _codController = TextEditingController(text: '0');
+  final _picker = ImagePicker();
+  String? _proofPhotoPath;
 
   @override
   void dispose() {
@@ -28,7 +34,10 @@ class _DeliveryDetailsPageState extends State<DeliveryDetailsPage> {
 
   Future<(double, double)> _resolveGps(DeliveryStop stop) async {
     try {
-      final perm = await Geolocator.checkPermission();
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
       if (perm == LocationPermission.always ||
           perm == LocationPermission.whileInUse) {
         final pos = await Geolocator.getCurrentPosition(
@@ -40,6 +49,27 @@ class _DeliveryDetailsPageState extends State<DeliveryDetailsPage> {
       }
     } catch (_) {}
     return (stop.lat, stop.lng);
+  }
+
+  Future<void> _pickPhoto(ImageSource source) async {
+    try {
+      final picked = await _picker.pickImage(
+        source: source,
+        imageQuality: 70,
+        maxWidth: 1080,
+      );
+      if (picked != null && mounted) {
+        setState(() => _proofPhotoPath = picked.path);
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Camera/Gallery unavailable; GPS + timestamp proof will be recorded.'),
+          ),
+        );
+      }
+    }
   }
 
   @override
@@ -73,32 +103,28 @@ class _DeliveryDetailsPageState extends State<DeliveryDetailsPage> {
           body: ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              // Doorstep photo / house card matching wireframe
-              Container(
-                height: 140,
-                decoration: BoxDecoration(
-                  color: AppColors.navyBlue,
-                  borderRadius: BorderRadius.circular(18),
-                ),
-                child: Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.door_front_door_rounded,
-                          size: 48, color: AppColors.white),
-                      const SizedBox(height: 8),
-                      Text(
-                        stop.neighborhood,
-                        style: const TextStyle(
-                          color: Colors.white70,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
+              // Interactive Route Map Preview right on Delivery Details
+              RouteMapPreviewCard(
+                stop: stop,
+                height: 170,
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => NavigationPage(stop: stop),
                   ),
                 ),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 12),
+              if (isLocked && isPending)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: InfoBanner(
+                    icon: Icons.lock_clock_rounded,
+                    backgroundColor: AppColors.errorBg,
+                    textColor: AppColors.errorRed,
+                    message:
+                        '7:00 AM IST Lockout active: this stop cannot be marked Delivered and will be marked Missed delivery window.',
+                  ),
+                ),
               Card(
                 child: Padding(
                   padding: const EdgeInsets.all(16),
@@ -182,16 +208,30 @@ class _DeliveryDetailsPageState extends State<DeliveryDetailsPage> {
                         ),
                       ),
                       const SizedBox(height: 12),
-                      OutlinedButton.icon(
-                        onPressed: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => NavigationPage(stop: stop),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: () {
+                                Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => NavigationPage(stop: stop),
+                                  ),
+                                );
+                              },
+                              icon: const Icon(Icons.map_outlined),
+                              label: const Text('Route Map'),
                             ),
-                          );
-                        },
-                        icon: const Icon(Icons.navigation_rounded),
-                        label: const Text('Navigate to Stop'),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: ElevatedButton.icon(
+                              onPressed: () => openStopInMaps(context, stop),
+                              icon: const Icon(Icons.directions_rounded),
+                              label: const Text('Google Maps'),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -199,6 +239,72 @@ class _DeliveryDetailsPageState extends State<DeliveryDetailsPage> {
               ),
               const SizedBox(height: 12),
               if (isPending) ...[
+                // Proof of delivery card: Photo or GPS + Timestamp
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Proof of Delivery (Photo or GPS + Timestamp)',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.navyBlue,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        if (_proofPhotoPath != null && !kIsWeb) ...[
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(12),
+                            child: Image.file(
+                              File(_proofPhotoPath!),
+                              height: 130,
+                              width: double.infinity,
+                              fit: BoxFit.cover,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                        ],
+                        Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                onPressed: () => _pickPhoto(ImageSource.camera),
+                                icon: const Icon(Icons.camera_alt_outlined),
+                                label: Text(
+                                  _proofPhotoPath == null
+                                      ? 'Take Photo'
+                                      : 'Retake Photo',
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                onPressed: () =>
+                                    _pickPhoto(ImageSource.gallery),
+                                icon: const Icon(Icons.photo_library_outlined),
+                                label: const Text('Gallery'),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          _proofPhotoPath != null
+                              ? 'Photo + GPS & IST timestamp will be saved.'
+                              : 'No photo selected — GPS (${stop.lat.toStringAsFixed(4)}, ${stop.lng.toStringAsFixed(4)}) + IST timestamp will be recorded.',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
                 Card(
                   child: Padding(
                     padding: const EdgeInsets.all(14),
@@ -253,6 +359,7 @@ class _DeliveryDetailsPageState extends State<DeliveryDetailsPage> {
                           bloc.add(
                             RiderStopMarkedDelivered(
                               stop: stop,
+                              proofPhotoUrl: _proofPhotoPath,
                               proofLat: coords.$1,
                               proofLng: coords.$2,
                               bottlesCollected: _bottlesCollected,

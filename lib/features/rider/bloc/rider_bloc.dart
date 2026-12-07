@@ -216,6 +216,7 @@ class RiderBloc extends Bloc<RiderEvent, RiderState> {
   final Connectivity _connectivity;
   final List<StreamSubscription<dynamic>> _subs = [];
   String? _riderId;
+  bool _lockoutSweepTriggered = false;
 
   Future<void> _onStarted(RiderStarted event, Emitter<RiderState> emit) async {
     _riderId = event.riderId;
@@ -254,6 +255,7 @@ class RiderBloc extends Bloc<RiderEvent, RiderState> {
   }
 
   void _onStreamUpdated(_RiderStreamUpdated event, Emitter<RiderState> emit) {
+    final nextSettings = event.settings ?? state.settings;
     emit(
       state.copyWith(
         isLoading: false,
@@ -262,6 +264,14 @@ class RiderBloc extends Bloc<RiderEvent, RiderState> {
         settings: event.settings,
       ),
     );
+    if (!_lockoutSweepTriggered &&
+        !state.isOffline &&
+        IstClock.isAfterLockout(nextSettings) &&
+        (event.stops ?? state.stops)
+            .any((s) => s.status == DeliveryStatus.pending)) {
+      _lockoutSweepTriggered = true;
+      _repository.runLockoutSweep(IstClock.todayDateStr());
+    }
   }
 
   Future<void> _onConnectivityChanged(

@@ -145,5 +145,56 @@ void main() {
       final userAfter = await repo.watchUser('cust_1').first;
       expect(userAfter!.walletBalance, initialBal + 2100);
     });
+
+    test('7:00 AM lockout sweep marks open stops missed without charging & allows 6:55 AM offline grace sync at 7:20 AM', () async {
+      final morningUtc = DateTime.utc(2026, 12, 10, 1, 25); // 6:55 AM IST
+      final repo = LocalDairyRepository(initialNowUtc: morningUtc);
+      final today = IstClock.todayDateStr(morningUtc);
+      final stopId = 'cust_1_$today';
+
+      final userBefore = await repo.watchUser('cust_1').first;
+      final startBal = userBefore!.walletBalance;
+
+      // 7:05 AM IST -> live mark rejected & sweep marks open stops missed_delivery_window
+      final afterLockUtc = DateTime.utc(2026, 12, 10, 1, 35); // 7:05 AM IST
+      final liveRejected = await repo.markDeliveryStop(
+        riderId: 'rider_1',
+        deliveryId: stopId,
+        status: DeliveryStatus.delivered,
+        proofLat: 12.90,
+        proofLng: 77.58,
+        actionId: 'live_late',
+        nowOverrideUtc: afterLockUtc,
+      );
+      expect(liveRejected.status, 'rejected');
+
+      final swept = await repo.runLockoutSweep(today);
+      expect(swept, greaterThan(0));
+
+      final userAfterSweep = await repo.watchUser('cust_1').first;
+      expect(userAfterSweep!.walletBalance, startBal); // zero charge
+
+      final sweptStop = (await repo.watchDeliveriesForDate(today).first)
+          .firstWhere((d) => d.id == stopId);
+      expect(sweptStop.status, DeliveryStatus.notDelivered);
+      expect(
+        sweptStop.notDeliveredReason,
+        NotDeliveredReason.missedDeliveryWindow,
+      );
+
+      // 6:55 AM offline delivery syncing at 7:20 AM IST (within 30m grace)
+      final sync720Utc = DateTime.utc(2026, 12, 10, 1, 50); // 7:20 AM IST
+      final graceSync = await repo.markDeliveryStop(
+        riderId: 'rider_1',
+        deliveryId: stopId,
+        status: DeliveryStatus.delivered,
+        proofLat: 12.90,
+        proofLng: 77.58,
+        actionId: 'offline_655',
+        offlineCapturedAtIso: morningUtc.toIso8601String(),
+        nowOverrideUtc: sync720Utc,
+      );
+      expect(graceSync.status, 'processed');
+    });
   });
 }

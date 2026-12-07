@@ -8,6 +8,7 @@ import '../../../core/services/offline_queue_service.dart';
 import '../../../core/widgets/dairy_widgets.dart';
 import '../bloc/rider_bloc.dart';
 import 'delivery_details_page.dart';
+import 'navigation_page.dart';
 import 'offline_queue_page.dart';
 
 class RiderHomePage extends StatefulWidget {
@@ -144,6 +145,28 @@ class _RiderHomePageState extends State<RiderHomePage> {
                                   : AppColors.navyBlue,
                             ),
                             const SizedBox(height: 12),
+                            // Map preview for the active / next stop
+                            if (stops.isNotEmpty) ...[
+                              Builder(
+                                builder: (ctx) {
+                                  final focusStop = stops.firstWhere(
+                                    (s) => s.status == DeliveryStatus.pending,
+                                    orElse: () => stops.first,
+                                  );
+                                  return RouteMapPreviewCard(
+                                    stop: focusStop,
+                                    height: 165,
+                                    onTap: () => Navigator.of(ctx).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) =>
+                                            NavigationPage(stop: focusStop),
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                              const SizedBox(height: 12),
+                            ],
                             // Load summary at shift start
                             Card(
                               child: Column(
@@ -331,6 +354,17 @@ class _RiderHomePageState extends State<RiderHomePage> {
                                                   ),
                                                 ],
                                               ),
+                                            ),
+                                            // Quick Google Maps button
+                                            IconButton(
+                                              icon: const Icon(
+                                                Icons.directions_rounded,
+                                                color: AppColors.navyBlue,
+                                                size: 20,
+                                              ),
+                                              tooltip: 'Open in Google Maps',
+                                              onPressed: () =>
+                                                  openStopInMaps(context, stop),
                                             ),
                                             // Quick reorder up button
                                             if (i > 0)

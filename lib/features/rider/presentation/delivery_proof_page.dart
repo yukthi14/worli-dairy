@@ -1,3 +1,5 @@
+import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../app/theme/app_colors.dart';
@@ -10,6 +12,9 @@ class DeliveryProofPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final hasLocalPhoto =
+        stop.proofPhotoUrl != null && stop.proofPhotoUrl!.isNotEmpty && !kIsWeb;
+
     return Scaffold(
       appBar: AppBar(title: const Text('Delivery Proof')),
       body: Padding(
@@ -19,26 +24,32 @@ class DeliveryProofPage extends StatelessWidget {
             Container(
               height: 200,
               width: double.infinity,
+              clipBehavior: Clip.antiAlias,
               decoration: BoxDecoration(
                 color: AppColors.navyBlue,
                 borderRadius: BorderRadius.circular(18),
               ),
-              child: const Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.verified_user_rounded,
-                      color: AppColors.white, size: 64),
-                  SizedBox(height: 10),
-                  Text(
-                    'Doorstep Proof Recorded',
-                    style: TextStyle(
-                      color: AppColors.white,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 16,
+              child: hasLocalPhoto
+                  ? Image.file(
+                      File(stop.proofPhotoUrl!),
+                      fit: BoxFit.cover,
+                    )
+                  : const Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.verified_user_rounded,
+                            color: AppColors.white, size: 64),
+                        SizedBox(height: 10),
+                        Text(
+                          'Doorstep GPS + Timestamp Proof Recorded',
+                          style: TextStyle(
+                            color: AppColors.white,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 15,
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                ],
-              ),
             ),
             const SizedBox(height: 24),
             Container(
