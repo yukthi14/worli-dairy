@@ -75,7 +75,6 @@ class RazorpayService {
         'contact': userPhone,
         'email': 'consumer@dairydelight.app',
       },
-      'method': {'upi': true, 'card': true, 'netbanking': true},
       'theme': {'color': '#102D55'},
     };
 

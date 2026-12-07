@@ -7,7 +7,7 @@ class AppConfig {
   /// Public Razorpay Test Key ID (safe to pass via --dart-define=RAZORPAY_KEY_ID=rzp_test_...).
   static const String razorpayTestKeyId = String.fromEnvironment(
     'RAZORPAY_KEY_ID',
-    defaultValue: 'rzp_test_placeholder',
+    defaultValue: 'rzp_test_nzu6iCwHCLKYTx',
   );
 
   /// Connects directly to Firebase (`worli-dairy-670eb`) by default.

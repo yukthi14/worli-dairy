@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../config/app_config.dart';
 import '../models/models.dart';
 import '../services/ist_clock.dart';
 import 'dairy_repository.dart';
@@ -459,7 +460,7 @@ class LocalDairyRepository implements DairyRepository {
       amountPaise: (amountInr * 100).round(),
       keyId: _settings.razorpayKeyId.trim().isNotEmpty
           ? _settings.razorpayKeyId.trim()
-          : 'rzp_test_placeholder',
+          : AppConfig.razorpayTestKeyId,
       previewBonusInr: previewBonus,
       appliedOfferId: validOfferId,
     );
