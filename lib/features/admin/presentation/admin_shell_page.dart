@@ -3,7 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../app/theme/app_colors.dart';
 import '../../../core/models/user_profile.dart';
 import '../../../core/repositories/dairy_repository.dart';
-import '../../auth/bloc/auth_bloc.dart';
+import '../../../core/widgets/dairy_widgets.dart';
 import '../bloc/admin_bloc.dart';
 import 'admin_dashboard_page.dart';
 import 'admin_more_page.dart';
@@ -45,9 +45,8 @@ class _AdminShellPageState extends State<AdminShellPage> {
           appBar: AppBar(
             leading: IconButton(
               icon: const Icon(Icons.logout_rounded),
-              tooltip: 'Switch Account / Logout',
-              onPressed: () =>
-                  context.read<AuthBloc>().add(const AuthLogoutRequested()),
+              tooltip: 'Logout',
+              onPressed: () => showLogoutConfirmationDialog(context),
             ),
             title: Text(
               ['Admin Panel', 'Manage Products', 'Customers', 'Operations'][_tabIndex],

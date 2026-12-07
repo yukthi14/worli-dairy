@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../app/theme/app_colors.dart';
 import '../../../core/models/wallet_transaction.dart';
-import '../../auth/bloc/auth_bloc.dart';
+import '../../../core/widgets/dairy_widgets.dart';
 import '../bloc/consumer_bloc.dart';
 
 class ConsumerProfilePage extends StatelessWidget {
@@ -157,8 +157,7 @@ class ConsumerProfilePage extends StatelessWidget {
             ),
             const SizedBox(height: 20),
             OutlinedButton.icon(
-              onPressed: () =>
-                  context.read<AuthBloc>().add(const AuthLogoutRequested()),
+              onPressed: () => showLogoutConfirmationDialog(context),
               icon: const Icon(Icons.logout_rounded, color: AppColors.errorRed),
               label: const Text(
                 'Logout / Switch Role',

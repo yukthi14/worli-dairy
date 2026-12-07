@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:worli_dairy/app/app.dart';
@@ -10,7 +11,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  testWidgets('Renders DairyDelight login and logs into Consumer Home',
+  testWidgets('Renders DairyDelight login, logs into Consumer Home, and confirms logout',
       (WidgetTester tester) async {
     final repo = LocalDairyRepository();
     await tester.pumpWidget(DairyDelightApp(repository: repo));
@@ -28,5 +29,26 @@ void main() {
     expect(find.textContaining('Good Morning, Yukthi!'), findsOneWidget);
     expect(find.text('Delivery Streak'), findsOneWidget);
     expect(find.text('Wallet Balance'), findsOneWidget);
+
+    // Tap logout icon -> confirmation popup should appear
+    await tester.tap(find.byTooltip('Logout'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Confirm Logout'), findsOneWidget);
+
+    // Tap Cancel -> stays on Consumer Home
+    await tester.tap(find.text('Cancel'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.textContaining('Good Morning, Yukthi!'), findsOneWidget);
+
+    // Tap logout icon again and confirm Logout -> returns to LoginPage
+    await tester.tap(find.byTooltip('Logout'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(find.text('Logout'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('Login with Phone'), findsOneWidget);
   });
 }

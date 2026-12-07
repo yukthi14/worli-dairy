@@ -1,6 +1,55 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../app/theme/app_colors.dart';
+import '../../features/auth/bloc/auth_bloc.dart';
 import '../models/product.dart';
+
+Future<void> showLogoutConfirmationDialog(BuildContext context) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: AppColors.white,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      title: const Row(
+        children: [
+          Icon(Icons.logout_rounded, color: AppColors.errorRed),
+          SizedBox(width: 10),
+          Text(
+            'Confirm Logout',
+            style: TextStyle(
+              color: AppColors.navyBlue,
+              fontWeight: FontWeight.w800,
+              fontSize: 18,
+            ),
+          ),
+        ],
+      ),
+      content: const Text(
+        'Are you sure you want to log out of DairyDelight?',
+        style: TextStyle(color: AppColors.textSecondary, fontSize: 14),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          onPressed: () => Navigator.of(ctx).pop(true),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.errorRed,
+            foregroundColor: AppColors.white,
+            minimumSize: const Size(100, 42),
+          ),
+          child: const Text('Logout'),
+        ),
+      ],
+    ),
+  );
+
+  if (confirmed == true && context.mounted) {
+    context.read<AuthBloc>().add(const AuthLogoutRequested());
+  }
+}
 
 class DairyLogoWidget extends StatelessWidget {
   const DairyLogoWidget({

@@ -3,7 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../app/theme/app_colors.dart';
 import '../../../core/models/user_profile.dart';
 import '../../../core/repositories/dairy_repository.dart';
-import '../../auth/bloc/auth_bloc.dart';
+import '../../../core/widgets/dairy_widgets.dart';
 import '../bloc/consumer_bloc.dart';
 import 'consumer_home_page.dart';
 import 'consumer_profile_page.dart';
@@ -26,7 +26,7 @@ class _ConsumerShellPageState extends State<ConsumerShellPage> {
   Widget build(BuildContext context) {
     return BlocProvider(
       create: (context) => ConsumerBloc(context.read<DairyRepository>())
-        ..add(ConsumerStarted(widget.user.uid)),
+        ..add(ConsumerStarted(widget.user.uid, initialUser: widget.user)),
       child: BlocListener<ConsumerBloc, ConsumerState>(
         listenWhen: (prev, curr) => curr.feedbackMessage != null,
         listener: (context, state) {
@@ -69,6 +69,11 @@ class _ConsumerShellPageState extends State<ConsumerShellPage> {
               IconButton(
                 icon: const Icon(Icons.notifications_none_rounded),
                 onPressed: () => _showNotificationsSheet(context),
+              ),
+              IconButton(
+                icon: const Icon(Icons.logout_rounded),
+                tooltip: 'Logout',
+                onPressed: () => showLogoutConfirmationDialog(context),
               ),
             ],
           ),
@@ -163,10 +168,10 @@ class _ConsumerShellPageState extends State<ConsumerShellPage> {
             ),
             ListTile(
               leading: const Icon(Icons.logout_rounded, color: AppColors.errorRed),
-              title: const Text('Switch Account / Logout'),
+              title: const Text('Logout'),
               onTap: () {
                 Navigator.pop(ctx);
-                context.read<AuthBloc>().add(const AuthLogoutRequested());
+                showLogoutConfirmationDialog(context);
               },
             ),
           ],

@@ -230,24 +230,30 @@ class AdminBloc extends Bloc<AdminEvent, AdminState> {
     }
     _subs.clear();
 
-    _subs.add(_repository.watchAllUsers().listen((u) {
-      add(_AdminStreamUpdated(users: u));
-    }));
-    _subs.add(_repository.watchProducts().listen((p) {
-      add(_AdminStreamUpdated(products: p));
-    }));
-    _subs.add(_repository.watchOffers().listen((o) {
-      add(_AdminStreamUpdated(offers: o));
-    }));
-    _subs.add(_repository.watchComplaints().listen((c) {
-      add(_AdminStreamUpdated(complaints: c));
-    }));
-    _subs.add(_repository.watchAllDeliveries().listen((d) {
-      add(_AdminStreamUpdated(deliveries: d));
-    }));
-    _subs.add(_repository.watchSettings().listen((st) {
-      add(_AdminStreamUpdated(settings: st));
-    }));
+    _subs.add(_repository.watchAllUsers().listen(
+      (u) => add(_AdminStreamUpdated(users: u)),
+      onError: (_) => add(const _AdminStreamUpdated()),
+    ));
+    _subs.add(_repository.watchProducts().listen(
+      (p) => add(_AdminStreamUpdated(products: p)),
+      onError: (_) => add(const _AdminStreamUpdated()),
+    ));
+    _subs.add(_repository.watchOffers().listen(
+      (o) => add(_AdminStreamUpdated(offers: o)),
+      onError: (_) => add(const _AdminStreamUpdated()),
+    ));
+    _subs.add(_repository.watchComplaints().listen(
+      (c) => add(_AdminStreamUpdated(complaints: c)),
+      onError: (_) => add(const _AdminStreamUpdated()),
+    ));
+    _subs.add(_repository.watchAllDeliveries().listen(
+      (d) => add(_AdminStreamUpdated(deliveries: d)),
+      onError: (_) => add(const _AdminStreamUpdated()),
+    ));
+    _subs.add(_repository.watchSettings().listen(
+      (st) => add(_AdminStreamUpdated(settings: st)),
+      onError: (_) => add(const _AdminStreamUpdated()),
+    ));
   }
 
   Future<void> _onStreamUpdated(

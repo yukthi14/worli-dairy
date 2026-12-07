@@ -12,10 +12,11 @@ abstract class ConsumerEvent extends Equatable {
 }
 
 class ConsumerStarted extends ConsumerEvent {
-  const ConsumerStarted(this.userId);
+  const ConsumerStarted(this.userId, {this.initialUser});
   final String userId;
+  final UserProfile? initialUser;
   @override
-  List<Object?> get props => [userId];
+  List<Object?> get props => [userId, initialUser];
 }
 
 class _ConsumerDataUpdated extends ConsumerEvent {
@@ -259,27 +260,38 @@ class ConsumerBloc extends Bloc<ConsumerEvent, ConsumerState> {
     }
     _subs.clear();
 
-    _subs.add(_repository.watchUser(event.userId).listen((u) {
-      add(_ConsumerDataUpdated(user: u));
-    }));
-    _subs.add(_repository.watchProducts().listen((p) {
-      add(_ConsumerDataUpdated(products: p));
-    }));
-    _subs.add(_repository.watchUserSubscriptions(event.userId).listen((s) {
-      add(_ConsumerDataUpdated(subscriptions: s));
-    }));
-    _subs.add(_repository.watchUserDeliveries(event.userId).listen((d) {
-      add(_ConsumerDataUpdated(deliveries: d));
-    }));
-    _subs.add(_repository.watchUserTransactions(event.userId).listen((t) {
-      add(_ConsumerDataUpdated(transactions: t));
-    }));
-    _subs.add(_repository.watchOffers().listen((o) {
-      add(_ConsumerDataUpdated(offers: o));
-    }));
-    _subs.add(_repository.watchSettings().listen((st) {
-      add(_ConsumerDataUpdated(settings: st));
-    }));
+    if (event.initialUser != null) {
+      emit(state.copyWith(isLoading: false, user: event.initialUser));
+    }
+
+    _subs.add(_repository.watchUser(event.userId).listen(
+      (u) => add(_ConsumerDataUpdated(user: u)),
+      onError: (_) => add(const _ConsumerDataUpdated()),
+    ));
+    _subs.add(_repository.watchProducts().listen(
+      (p) => add(_ConsumerDataUpdated(products: p)),
+      onError: (_) => add(const _ConsumerDataUpdated()),
+    ));
+    _subs.add(_repository.watchUserSubscriptions(event.userId).listen(
+      (s) => add(_ConsumerDataUpdated(subscriptions: s)),
+      onError: (_) => add(const _ConsumerDataUpdated()),
+    ));
+    _subs.add(_repository.watchUserDeliveries(event.userId).listen(
+      (d) => add(_ConsumerDataUpdated(deliveries: d)),
+      onError: (_) => add(const _ConsumerDataUpdated()),
+    ));
+    _subs.add(_repository.watchUserTransactions(event.userId).listen(
+      (t) => add(_ConsumerDataUpdated(transactions: t)),
+      onError: (_) => add(const _ConsumerDataUpdated()),
+    ));
+    _subs.add(_repository.watchOffers().listen(
+      (o) => add(_ConsumerDataUpdated(offers: o)),
+      onError: (_) => add(const _ConsumerDataUpdated()),
+    ));
+    _subs.add(_repository.watchSettings().listen(
+      (st) => add(_ConsumerDataUpdated(settings: st)),
+      onError: (_) => add(const _ConsumerDataUpdated()),
+    ));
   }
 
   void _onDataUpdated(

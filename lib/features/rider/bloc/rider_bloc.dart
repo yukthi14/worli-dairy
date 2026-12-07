@@ -14,10 +14,11 @@ abstract class RiderEvent extends Equatable {
 }
 
 class RiderStarted extends RiderEvent {
-  const RiderStarted(this.riderId);
+  const RiderStarted(this.riderId, {this.initialRider});
   final String riderId;
+  final UserProfile? initialRider;
   @override
-  List<Object?> get props => [riderId];
+  List<Object?> get props => [riderId, initialRider];
 }
 
 class _RiderStreamUpdated extends RiderEvent {
@@ -225,21 +226,31 @@ class RiderBloc extends Bloc<RiderEvent, RiderState> {
 
     final todayIst = IstClock.todayDateStr();
     final queued = await _offlineQueue.getQueuedActions();
-    emit(state.copyWith(queuedActions: queued));
+    emit(state.copyWith(
+      isLoading: event.initialRider == null ? state.isLoading : false,
+      rider: event.initialRider,
+      queuedActions: queued,
+    ));
 
-    _subs.add(_repository.watchUser(event.riderId).listen((u) {
-      add(_RiderStreamUpdated(rider: u));
-    }));
-    _subs.add(_repository.watchRiderRoute(event.riderId, todayIst).listen((stops) {
-      add(_RiderStreamUpdated(stops: stops));
-    }));
-    _subs.add(_repository.watchSettings().listen((st) {
-      add(_RiderStreamUpdated(settings: st));
-    }));
-    _subs.add(_connectivity.onConnectivityChanged.listen((results) {
-      final offline = results.every((r) => r == ConnectivityResult.none);
-      add(RiderConnectivityChanged(offline));
-    }));
+    _subs.add(_repository.watchUser(event.riderId).listen(
+      (u) => add(_RiderStreamUpdated(rider: u)),
+      onError: (_) => add(const _RiderStreamUpdated()),
+    ));
+    _subs.add(_repository.watchRiderRoute(event.riderId, todayIst).listen(
+      (stops) => add(_RiderStreamUpdated(stops: stops)),
+      onError: (_) => add(const _RiderStreamUpdated()),
+    ));
+    _subs.add(_repository.watchSettings().listen(
+      (st) => add(_RiderStreamUpdated(settings: st)),
+      onError: (_) => add(const _RiderStreamUpdated()),
+    ));
+    _subs.add(_connectivity.onConnectivityChanged.listen(
+      (results) {
+        final offline = results.every((r) => r == ConnectivityResult.none);
+        add(RiderConnectivityChanged(offline));
+      },
+      onError: (_) {},
+    ));
   }
 
   void _onStreamUpdated(_RiderStreamUpdated event, Emitter<RiderState> emit) {

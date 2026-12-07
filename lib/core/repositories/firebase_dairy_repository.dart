@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -5,38 +6,50 @@ import '../config/app_config.dart';
 import '../models/models.dart';
 import '../services/ist_clock.dart';
 import 'dairy_repository.dart';
+import 'local_dairy_repository.dart';
 import 'seed_data_factory.dart';
 
 /// Pure Firebase repository using Firestore transactions, Firestore server timestamps,
-/// Firebase Auth, and Firestore real-time streams (no Node/Express backend required).
+/// Firebase Auth, and Firestore real-time streams, with fast timeout & sample-data
+/// fallback if Firestore rules/network are unreachable.
 class FirebaseDairyRepository implements DairyRepository {
   FirebaseDairyRepository({
     FirebaseFirestore? firestore,
     FirebaseAuth? auth,
+    LocalDairyRepository? fallback,
   })  : _db = firestore ?? FirebaseFirestore.instance,
-        _auth = auth ?? FirebaseAuth.instance;
+        _auth = auth ?? FirebaseAuth.instance,
+        _fallback = fallback ?? LocalDairyRepository();
 
   final FirebaseFirestore _db;
   final FirebaseAuth _auth;
+  final LocalDairyRepository _fallback;
   static const _activeUidKey = 'dd_active_firebase_uid';
+
+  bool _seededChecked = false;
+  bool _firestoreWritable = true;
 
   Future<void> _ensureAuthSession() async {
     if (_auth.currentUser != null) return;
     try {
-      await _auth.signInAnonymously();
+      await _auth.signInAnonymously().timeout(const Duration(seconds: 3));
     } catch (_) {
-      // Continues gracefully if Firestore rules allow dev/test access
-      // or Anonymous sign-in is pending enablement in Firebase Console.
+      // Continues gracefully if Anonymous Auth is disabled in Firebase Console.
     }
   }
 
   /// Fetches authoritative UTC time from Firestore server so device clock
   /// manipulation cannot bypass 8:00 PM cutoff or 7:00 AM lockout.
   Future<DateTime> _serverNowUtc() async {
+    if (!_firestoreWritable) return DateTime.now().toUtc();
     try {
       final ref = _db.collection('serverClock').doc('now');
-      await ref.set({'ts': FieldValue.serverTimestamp()});
-      final snap = await ref.get(const GetOptions(source: Source.server));
+      await ref
+          .set({'ts': FieldValue.serverTimestamp()})
+          .timeout(const Duration(seconds: 3));
+      final snap = await ref
+          .get(const GetOptions(source: Source.server))
+          .timeout(const Duration(seconds: 3));
       final ts = snap.data()?['ts'] as Timestamp?;
       if (ts != null) return ts.toDate().toUtc();
     } catch (_) {}
@@ -44,20 +57,96 @@ class FirebaseDairyRepository implements DairyRepository {
   }
 
   Future<AppSettings> _fetchSettings() async {
-    final snap = await _db.collection('settings').doc('app').get();
-    if (!snap.exists || snap.data() == null) return const AppSettings();
-    return AppSettings.fromMap(snap.data()!);
+    try {
+      final snap = await _db
+          .collection('settings')
+          .doc('app')
+          .get()
+          .timeout(const Duration(seconds: 3));
+      if (snap.exists && snap.data() != null) {
+        return AppSettings.fromMap(snap.data()!);
+      }
+    } catch (_) {}
+    return const AppSettings();
   }
 
   Future<void> _ensureSeeded() async {
-    final existing = await _db.collection('products').limit(1).get();
-    if (existing.docs.isEmpty) {
-      await reseedDemoData();
+    if (_seededChecked) return;
+    _seededChecked = true;
+    try {
+      final existing = await _db
+          .collection('products')
+          .limit(1)
+          .get()
+          .timeout(const Duration(seconds: 4));
+      if (existing.docs.isEmpty) {
+        await reseedDemoData().timeout(const Duration(seconds: 8));
+      }
+    } catch (_) {
+      _firestoreWritable = false;
     }
+  }
+
+  /// Wraps a Firestore stream so the UI never hangs on a loading spinner if
+  /// Firestore is slow, offline, or returns permission-denied.
+  Stream<T> _streamWithFallback<T>(
+    Stream<T> firestoreStream,
+    Stream<T> Function() fallbackStream, {
+    bool Function(T value)? isEmptyCheck,
+  }) {
+    return Stream<T>.multi((controller) {
+      var receivedValidFirestore = false;
+      StreamSubscription<T>? fallbackSub;
+      Timer? timeoutTimer;
+
+      void startFallback() {
+        if (fallbackSub != null || controller.isClosed) return;
+        fallbackSub = fallbackStream().listen(
+          (v) {
+            if (!receivedValidFirestore && !controller.isClosed) {
+              controller.add(v);
+            }
+          },
+          onError: (_) {},
+        );
+      }
+
+      timeoutTimer = Timer(const Duration(milliseconds: 1200), () {
+        if (!receivedValidFirestore) {
+          startFallback();
+        }
+      });
+
+      final fsSub = firestoreStream.listen(
+        (data) {
+          if (isEmptyCheck != null && isEmptyCheck(data)) {
+            if (!receivedValidFirestore) startFallback();
+            return;
+          }
+          receivedValidFirestore = true;
+          timeoutTimer?.cancel();
+          fallbackSub?.cancel();
+          fallbackSub = null;
+          if (!controller.isClosed) controller.add(data);
+        },
+        onError: (_) {
+          _firestoreWritable = false;
+          timeoutTimer?.cancel();
+          startFallback();
+        },
+      );
+
+      controller.onCancel = () async {
+        timeoutTimer?.cancel();
+        await fsSub.cancel();
+        await fallbackSub?.cancel();
+      };
+    });
   }
 
   @override
   Future<void> reseedDemoData() async {
+    await _fallback.reseedDemoData();
     final bundle = SeedDataFactory.create();
     final ops = <Future<void>>[];
 
@@ -101,6 +190,7 @@ class FirebaseDairyRepository implements DairyRepository {
       ops.add(batch.commit());
     }
     await Future.wait(ops);
+    _firestoreWritable = true;
   }
 
   @override
@@ -121,34 +211,51 @@ class FirebaseDairyRepository implements DairyRepository {
         ? phone
         : '+91${digits.length >= 10 ? digits.substring(digits.length - 10) : digits}';
 
-    final q = await _db
-        .collection('users')
-        .where('phone', isEqualTo: normalized)
-        .limit(1)
-        .get();
+    UserProfile? user;
+    if (_firestoreWritable) {
+      try {
+        final q = await _db
+            .collection('users')
+            .where('phone', isEqualTo: normalized)
+            .limit(1)
+            .get()
+            .timeout(const Duration(seconds: 4));
 
-    UserProfile user;
-    if (q.docs.isNotEmpty) {
-      user = UserProfile.fromMap(q.docs.first.data());
-    } else {
-      final uid = 'user_$digits';
-      user = UserProfile(
-        uid: uid,
-        name: (name != null && name.trim().isNotEmpty)
-            ? name.trim()
-            : 'New Consumer',
-        phone: normalized,
-        role: UserRole.consumer,
-        address: 'HSR Layout Sector 2, Bengaluru',
-        neighborhood: 'HSR Layout',
-        assignedRiderId: 'rider_1',
-        stopOrder: 25,
-        referralCode:
-            'DAIRY${digits.length >= 4 ? digits.substring(digits.length - 4) : digits}',
-        createdAt: DateTime.now().toUtc().toIso8601String(),
-      );
-      await _db.collection('users').doc(uid).set(user.toMap());
+        if (q.docs.isNotEmpty) {
+          user = UserProfile.fromMap(q.docs.first.data());
+        } else {
+          final uid = 'user_$digits';
+          user = UserProfile(
+            uid: uid,
+            name: (name != null && name.trim().isNotEmpty)
+                ? name.trim()
+                : 'New Consumer',
+            phone: normalized,
+            role: UserRole.consumer,
+            address: 'HSR Layout Sector 2, Bengaluru',
+            neighborhood: 'HSR Layout',
+            assignedRiderId: 'rider_1',
+            stopOrder: 25,
+            referralCode:
+                'DAIRY${digits.length >= 4 ? digits.substring(digits.length - 4) : digits}',
+            createdAt: DateTime.now().toUtc().toIso8601String(),
+          );
+          await _db
+              .collection('users')
+              .doc(uid)
+              .set(user.toMap())
+              .timeout(const Duration(seconds: 3));
+        }
+      } catch (_) {
+        _firestoreWritable = false;
+      }
     }
+
+    user ??= await _fallback.loginWithPhoneOtp(
+      phone: normalized,
+      otp: otp,
+      name: name,
+    );
 
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_activeUidKey, user.uid);
@@ -161,75 +268,117 @@ class FirebaseDairyRepository implements DairyRepository {
     final uid = prefs.getString(_activeUidKey);
     if (uid == null) return null;
     await _ensureAuthSession();
-    final snap = await _db.collection('users').doc(uid).get();
-    if (!snap.exists || snap.data() == null) return null;
-    return UserProfile.fromMap(snap.data()!);
+    if (_firestoreWritable) {
+      try {
+        final snap = await _db
+            .collection('users')
+            .doc(uid)
+            .get()
+            .timeout(const Duration(seconds: 3));
+        if (snap.exists && snap.data() != null) {
+          return UserProfile.fromMap(snap.data()!);
+        }
+      } catch (_) {}
+    }
+    return _fallback.watchUser(uid).first;
   }
 
   @override
   Future<void> logout() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_activeUidKey);
+    await _fallback.logout();
   }
 
   @override
-  Stream<AppSettings> watchSettings() =>
-      _db.collection('settings').doc('app').snapshots().map(
-            (s) => s.exists && s.data() != null
-                ? AppSettings.fromMap(s.data()!)
-                : const AppSettings(),
-          );
+  Stream<AppSettings> watchSettings() => _streamWithFallback(
+        _db.collection('settings').doc('app').snapshots().map(
+              (s) => s.exists && s.data() != null
+                  ? AppSettings.fromMap(s.data()!)
+                  : const AppSettings(),
+            ),
+        _fallback.watchSettings,
+      );
 
   @override
-  Stream<UserProfile?> watchUser(String uid) =>
-      _db.collection('users').doc(uid).snapshots().map(
-            (s) => s.exists && s.data() != null
-                ? UserProfile.fromMap(s.data()!)
-                : null,
-          );
+  Stream<UserProfile?> watchUser(String uid) => _streamWithFallback(
+        _db.collection('users').doc(uid).snapshots().map(
+              (s) => s.exists && s.data() != null
+                  ? UserProfile.fromMap(s.data()!)
+                  : null,
+            ),
+        () => _fallback.watchUser(uid),
+        isEmptyCheck: (u) => u == null,
+      );
 
   @override
-  Stream<List<Product>> watchProducts() => _db
-      .collection('products')
-      .snapshots()
-      .map((q) => q.docs.map((d) => Product.fromMap(d.data())).toList());
+  Stream<List<Product>> watchProducts() => _streamWithFallback(
+        _db
+            .collection('products')
+            .snapshots()
+            .map((q) => q.docs.map((d) => Product.fromMap(d.data())).toList()),
+        _fallback.watchProducts,
+        isEmptyCheck: (list) => list.isEmpty,
+      );
 
   @override
-  Stream<List<Subscription>> watchUserSubscriptions(String userId) => _db
-      .collection('subscriptions')
-      .where('userId', isEqualTo: userId)
-      .snapshots()
-      .map((q) => q.docs.map((d) => Subscription.fromMap(d.data())).toList());
+  Stream<List<Subscription>> watchUserSubscriptions(String userId) =>
+      _streamWithFallback(
+        _db
+            .collection('subscriptions')
+            .where('userId', isEqualTo: userId)
+            .snapshots()
+            .map((q) =>
+                q.docs.map((d) => Subscription.fromMap(d.data())).toList()),
+        () => _fallback.watchUserSubscriptions(userId),
+      );
 
   @override
-  Stream<List<DeliveryStop>> watchUserDeliveries(String userId) => _db
-      .collection('deliveries')
-      .where('userId', isEqualTo: userId)
-      .snapshots()
-      .map((q) => q.docs.map((d) => DeliveryStop.fromMap(d.data())).toList()
-        ..sort((a, b) => b.deliveryDate.compareTo(a.deliveryDate)));
+  Stream<List<DeliveryStop>> watchUserDeliveries(String userId) =>
+      _streamWithFallback(
+        _db
+            .collection('deliveries')
+            .where('userId', isEqualTo: userId)
+            .snapshots()
+            .map((q) =>
+                q.docs.map((d) => DeliveryStop.fromMap(d.data())).toList()
+                  ..sort((a, b) => b.deliveryDate.compareTo(a.deliveryDate))),
+        () => _fallback.watchUserDeliveries(userId),
+      );
 
   @override
-  Stream<List<WalletTransaction>> watchUserTransactions(String userId) => _db
-      .collection('walletTransactions')
-      .where('userId', isEqualTo: userId)
-      .snapshots()
-      .map((q) =>
-          q.docs.map((d) => WalletTransaction.fromMap(d.data())).toList()
-            ..sort((a, b) => b.createdAt.compareTo(a.createdAt)));
+  Stream<List<WalletTransaction>> watchUserTransactions(String userId) =>
+      _streamWithFallback(
+        _db
+            .collection('walletTransactions')
+            .where('userId', isEqualTo: userId)
+            .snapshots()
+            .map((q) => q.docs
+                .map((d) => WalletTransaction.fromMap(d.data()))
+                .toList()
+              ..sort((a, b) => b.createdAt.compareTo(a.createdAt))),
+        () => _fallback.watchUserTransactions(userId),
+      );
 
   @override
-  Stream<List<Offer>> watchOffers() => _db
-      .collection('offers')
-      .snapshots()
-      .map((q) => q.docs.map((d) => Offer.fromMap(d.data())).toList());
+  Stream<List<Offer>> watchOffers() => _streamWithFallback(
+        _db
+            .collection('offers')
+            .snapshots()
+            .map((q) => q.docs.map((d) => Offer.fromMap(d.data())).toList()),
+        _fallback.watchOffers,
+        isEmptyCheck: (list) => list.isEmpty,
+      );
 
   @override
-  Stream<List<Complaint>> watchComplaints() => _db
-      .collection('complaints')
-      .snapshots()
-      .map((q) => q.docs.map((d) => Complaint.fromMap(d.data())).toList()
-        ..sort((a, b) => b.createdAt.compareTo(a.createdAt)));
+  Stream<List<Complaint>> watchComplaints() => _streamWithFallback(
+        _db
+            .collection('complaints')
+            .snapshots()
+            .map((q) => q.docs.map((d) => Complaint.fromMap(d.data())).toList()
+              ..sort((a, b) => b.createdAt.compareTo(a.createdAt))),
+        _fallback.watchComplaints,
+      );
 
   Future<void> _syncUserDeliveryForDate(
       String userId, String targetDateStr) async {
@@ -342,6 +491,22 @@ class FirebaseDairyRepository implements DairyRepository {
     String? pauseEndDate,
     DateTime? nowOverrideUtc,
   }) async {
+    if (!_firestoreWritable) {
+      return _fallback.upsertSubscription(
+        userId: userId,
+        subscriptionId: subscriptionId,
+        productId: productId,
+        quantity: quantity,
+        frequency: frequency,
+        weekdays: weekdays,
+        startDate: startDate,
+        deliveryInstructions: deliveryInstructions,
+        pauseStartDate: pauseStartDate,
+        pauseEndDate: pauseEndDate,
+        nowOverrideUtc: nowOverrideUtc,
+      );
+    }
+
     final nowUtc = nowOverrideUtc ?? await _serverNowUtc();
     final settings = await _fetchSettings();
     final tomorrow = IstClock.tomorrowDateStr(nowUtc);
@@ -403,6 +568,15 @@ class FirebaseDairyRepository implements DairyRepository {
     required bool isSkipped,
     DateTime? nowOverrideUtc,
   }) async {
+    if (!_firestoreWritable) {
+      return _fallback.toggleSkipDate(
+        userId: userId,
+        targetDate: targetDate,
+        isSkipped: isSkipped,
+        nowOverrideUtc: nowOverrideUtc,
+      );
+    }
+
     final nowUtc = nowOverrideUtc ?? await _serverNowUtc();
     final settings = await _fetchSettings();
     if (!IstClock.canModifyDate(targetDate, settings, overrideUtc: nowUtc)) {
@@ -445,6 +619,16 @@ class FirebaseDairyRepository implements DairyRepository {
     required int quantity,
     DateTime? nowOverrideUtc,
   }) async {
+    if (!_firestoreWritable) {
+      return _fallback.addOneTimeAddon(
+        userId: userId,
+        targetDate: targetDate,
+        productId: productId,
+        quantity: quantity,
+        nowOverrideUtc: nowOverrideUtc,
+      );
+    }
+
     final nowUtc = nowOverrideUtc ?? await _serverNowUtc();
     final settings = await _fetchSettings();
     if (!IstClock.canModifyDate(targetDate, settings, overrideUtc: nowUtc)) {
@@ -496,6 +680,9 @@ class FirebaseDairyRepository implements DairyRepository {
 
   @override
   Future<void> updateDeliveryInstructions(String userId, String instructions) {
+    if (!_firestoreWritable) {
+      return _fallback.updateDeliveryInstructions(userId, instructions);
+    }
     return _db
         .collection('users')
         .doc(userId)
@@ -512,6 +699,17 @@ class FirebaseDairyRepository implements DairyRepository {
     required String description,
     String? photoUrl,
   }) async {
+    if (!_firestoreWritable) {
+      return _fallback.submitComplaint(
+        userId: userId,
+        customerName: customerName,
+        deliveryId: deliveryId,
+        deliveryDate: deliveryDate,
+        category: category,
+        description: description,
+        photoUrl: photoUrl,
+      );
+    }
     final doc = _db.collection('complaints').doc();
     await doc.set(
       Complaint(
@@ -534,6 +732,14 @@ class FirebaseDairyRepository implements DairyRepository {
     required double amountInr,
     String? offerId,
   }) async {
+    if (!_firestoreWritable) {
+      return _fallback.createRazorpayOrder(
+        userId: userId,
+        amountInr: amountInr,
+        offerId: offerId,
+      );
+    }
+
     final userSnap = await _db.collection('users').doc(userId).get();
     final user = UserProfile.fromMap(userSnap.data()!);
     final today = IstClock.todayDateStr(await _serverNowUtc());
@@ -589,6 +795,15 @@ class FirebaseDairyRepository implements DairyRepository {
     required String paymentId,
     required String signature,
   }) async {
+    if (!_firestoreWritable) {
+      return _fallback.verifyRazorpayPayment(
+        userId: userId,
+        orderId: orderId,
+        paymentId: paymentId,
+        signature: signature,
+      );
+    }
+
     final nowUtc = await _serverNowUtc();
     final istDate = IstClock.todayDateStr(nowUtc);
 
@@ -642,7 +857,8 @@ class FirebaseDairyRepository implements DairyRepository {
           final offer = Offer.fromMap(offerSnap.data()!);
           final used = user.usedOfferCounts[offer.id] ?? 0;
           if (offer.isActive && used < offer.usageLimitPerCustomer) {
-            final bonus = (orderData['previewBonusInr'] as num?)?.toDouble() ?? 0;
+            final bonus =
+                (orderData['previewBonusInr'] as num?)?.toDouble() ?? 0;
             if (bonus > 0) {
               bonusCredited = bonus;
               balance += bonus;
@@ -686,19 +902,23 @@ class FirebaseDairyRepository implements DairyRepository {
 
   @override
   Stream<List<DeliveryStop>> watchRiderRoute(String riderId, String dateStr) =>
-      _db
-          .collection('deliveries')
-          .where('riderId', isEqualTo: riderId)
-          .where('deliveryDate', isEqualTo: dateStr)
-          .snapshots()
-          .map((q) {
-        final list = q.docs
-            .map((d) => DeliveryStop.fromMap(d.data()))
-            .where((s) => s.status != DeliveryStatus.skipped)
-            .toList()
-          ..sort((a, b) => a.stopOrder.compareTo(b.stopOrder));
-        return list;
-      });
+      _streamWithFallback(
+        _db
+            .collection('deliveries')
+            .where('riderId', isEqualTo: riderId)
+            .where('deliveryDate', isEqualTo: dateStr)
+            .snapshots()
+            .map((q) {
+          final list = q.docs
+              .map((d) => DeliveryStop.fromMap(d.data()))
+              .where((s) => s.status != DeliveryStatus.skipped)
+              .toList()
+            ..sort((a, b) => a.stopOrder.compareTo(b.stopOrder));
+          return list;
+        }),
+        () => _fallback.watchRiderRoute(riderId, dateStr),
+        isEmptyCheck: (list) => !_firestoreWritable && list.isEmpty,
+      );
 
   @override
   Future<SyncBatchItemResult> markDeliveryStop({
@@ -715,6 +935,23 @@ class FirebaseDairyRepository implements DairyRepository {
     String? offlineCapturedAtIso,
     DateTime? nowOverrideUtc,
   }) async {
+    if (!_firestoreWritable) {
+      return _fallback.markDeliveryStop(
+        riderId: riderId,
+        deliveryId: deliveryId,
+        status: status,
+        notDeliveredReason: notDeliveredReason,
+        proofPhotoUrl: proofPhotoUrl,
+        proofLat: proofLat,
+        proofLng: proofLng,
+        bottlesCollected: bottlesCollected,
+        codCollected: codCollected,
+        actionId: actionId,
+        offlineCapturedAtIso: offlineCapturedAtIso,
+        nowOverrideUtc: nowOverrideUtc,
+      );
+    }
+
     final nowUtc = nowOverrideUtc ?? await _serverNowUtc();
     final settings = await _fetchSettings();
     final ist = IstClock.nowIst(nowUtc);
@@ -795,7 +1032,6 @@ class FirebaseDairyRepository implements DairyRepository {
         return SyncBatchItemResult(actionId: actionId, status: 'processed');
       }
 
-      // Delivered
       final debitKey = 'delivery_${stop.id}';
       final debitTxRef = _db.collection('walletTransactions').doc(debitKey);
       final existingDebit = await tx.get(debitTxRef);
@@ -939,6 +1175,9 @@ class FirebaseDairyRepository implements DairyRepository {
   @override
   Future<void> reorderRiderStops(
       String riderId, List<String> orderedStopIds) async {
+    if (!_firestoreWritable) {
+      return _fallback.reorderRiderStops(riderId, orderedStopIds);
+    }
     final batch = _db.batch();
     for (var i = 0; i < orderedStopIds.length; i++) {
       batch.update(
@@ -950,80 +1189,106 @@ class FirebaseDairyRepository implements DairyRepository {
   }
 
   @override
-  Stream<List<UserProfile>> watchAllUsers() => _db
-      .collection('users')
-      .snapshots()
-      .map((q) => q.docs.map((d) => UserProfile.fromMap(d.data())).toList());
+  Stream<List<UserProfile>> watchAllUsers() => _streamWithFallback(
+        _db
+            .collection('users')
+            .snapshots()
+            .map((q) => q.docs.map((d) => UserProfile.fromMap(d.data())).toList()),
+        _fallback.watchAllUsers,
+        isEmptyCheck: (list) => list.isEmpty,
+      );
 
   @override
-  Stream<List<DeliveryStop>> watchDeliveriesForDate(String dateStr) => _db
-      .collection('deliveries')
-      .where('deliveryDate', isEqualTo: dateStr)
-      .snapshots()
-      .map((q) => q.docs.map((d) => DeliveryStop.fromMap(d.data())).toList());
+  Stream<List<DeliveryStop>> watchDeliveriesForDate(String dateStr) =>
+      _streamWithFallback(
+        _db
+            .collection('deliveries')
+            .where('deliveryDate', isEqualTo: dateStr)
+            .snapshots()
+            .map((q) =>
+                q.docs.map((d) => DeliveryStop.fromMap(d.data())).toList()),
+        () => _fallback.watchDeliveriesForDate(dateStr),
+      );
 
   @override
-  Stream<List<DeliveryStop>> watchAllDeliveries() => _db
-      .collection('deliveries')
-      .snapshots()
-      .map((q) => q.docs.map((d) => DeliveryStop.fromMap(d.data())).toList());
+  Stream<List<DeliveryStop>> watchAllDeliveries() => _streamWithFallback(
+        _db
+            .collection('deliveries')
+            .snapshots()
+            .map((q) =>
+                q.docs.map((d) => DeliveryStop.fromMap(d.data())).toList()),
+        _fallback.watchAllDeliveries,
+        isEmptyCheck: (list) => list.isEmpty,
+      );
 
   @override
   Future<DemandSheet> getDemandForDate(String targetDate,
       {DateTime? nowOverrideUtc}) async {
-    final nowUtc = nowOverrideUtc ?? await _serverNowUtc();
-    final settings = await _fetchSettings();
-    final earliest =
-        IstClock.earliestEffectiveDate(settings, overrideUtc: nowUtc);
-    final isLocked = targetDate.compareTo(earliest) < 0;
+    if (!_firestoreWritable) {
+      return _fallback.getDemandForDate(targetDate,
+          nowOverrideUtc: nowOverrideUtc);
+    }
+    try {
+      final nowUtc = nowOverrideUtc ?? await _serverNowUtc();
+      final settings = await _fetchSettings();
+      final earliest =
+          IstClock.earliestEffectiveDate(settings, overrideUtc: nowUtc);
+      final isLocked = targetDate.compareTo(earliest) < 0;
 
-    final snap = await _db
-        .collection('deliveries')
-        .where('deliveryDate', isEqualTo: targetDate)
-        .get();
+      final snap = await _db
+          .collection('deliveries')
+          .where('deliveryDate', isEqualTo: targetDate)
+          .get()
+          .timeout(const Duration(seconds: 4));
 
-    final map = <String, DemandLine>{};
-    for (final doc in snap.docs) {
-      final stop = DeliveryStop.fromMap(doc.data());
-      if (stop.status == DeliveryStatus.skipped) continue;
-      for (final item in stop.items) {
-        final prev = map[item.productId];
-        if (prev != null) {
-          map[item.productId] = DemandLine(
-            productId: item.productId,
-            productName: item.productName,
-            productUnit: item.productUnit,
-            totalQuantity: prev.totalQuantity + item.quantity,
-            estimatedRevenue:
-                prev.estimatedRevenue + item.unitPrice * item.quantity,
-          );
-        } else {
-          map[item.productId] = DemandLine(
-            productId: item.productId,
-            productName: item.productName,
-            productUnit: item.productUnit,
-            totalQuantity: item.quantity,
-            estimatedRevenue: item.unitPrice * item.quantity,
-          );
+      final map = <String, DemandLine>{};
+      for (final doc in snap.docs) {
+        final stop = DeliveryStop.fromMap(doc.data());
+        if (stop.status == DeliveryStatus.skipped) continue;
+        for (final item in stop.items) {
+          final prev = map[item.productId];
+          if (prev != null) {
+            map[item.productId] = DemandLine(
+              productId: item.productId,
+              productName: item.productName,
+              productUnit: item.productUnit,
+              totalQuantity: prev.totalQuantity + item.quantity,
+              estimatedRevenue:
+                  prev.estimatedRevenue + item.unitPrice * item.quantity,
+            );
+          } else {
+            map[item.productId] = DemandLine(
+              productId: item.productId,
+              productName: item.productName,
+              productUnit: item.productUnit,
+              totalQuantity: item.quantity,
+              estimatedRevenue: item.unitPrice * item.quantity,
+            );
+          }
         }
       }
-    }
 
-    return DemandSheet(
-      targetDate: targetDate,
-      isLocked: isLocked,
-      lines: map.values.toList()
-        ..sort((a, b) => a.productName.compareTo(b.productName)),
-    );
+      return DemandSheet(
+        targetDate: targetDate,
+        isLocked: isLocked,
+        lines: map.values.toList()
+          ..sort((a, b) => a.productName.compareTo(b.productName)),
+      );
+    } catch (_) {
+      return _fallback.getDemandForDate(targetDate,
+          nowOverrideUtc: nowOverrideUtc);
+    }
   }
 
   @override
-  Future<void> saveProduct(Product product) =>
-      _db.collection('products').doc(product.id).set(product.toMap());
+  Future<void> saveProduct(Product product) => _firestoreWritable
+      ? _db.collection('products').doc(product.id).set(product.toMap())
+      : _fallback.saveProduct(product);
 
   @override
-  Future<void> saveOffer(Offer offer) =>
-      _db.collection('offers').doc(offer.id).set(offer.toMap());
+  Future<void> saveOffer(Offer offer) => _firestoreWritable
+      ? _db.collection('offers').doc(offer.id).set(offer.toMap())
+      : _fallback.saveOffer(offer);
 
   @override
   Future<void> manualWalletAdjustment({
@@ -1033,6 +1298,15 @@ class FirebaseDairyRepository implements DairyRepository {
     required String reason,
     required String adminUid,
   }) async {
+    if (!_firestoreWritable) {
+      return _fallback.manualWalletAdjustment(
+        userId: userId,
+        amount: amount,
+        isCredit: isCredit,
+        reason: reason,
+        adminUid: adminUid,
+      );
+    }
     if (reason.trim().isEmpty) throw Exception('Reason is required.');
     final nowUtc = await _serverNowUtc();
     final istDate = IstClock.todayDateStr(nowUtc);
@@ -1072,6 +1346,13 @@ class FirebaseDairyRepository implements DairyRepository {
     required String riderId,
     required int stopOrder,
   }) async {
+    if (!_firestoreWritable) {
+      return _fallback.assignCustomerToRider(
+        customerUid: customerUid,
+        riderId: riderId,
+        stopOrder: stopOrder,
+      );
+    }
     await _db.collection('users').doc(customerUid).update({
       'assignedRiderId': riderId,
       'stopOrder': stopOrder,
@@ -1094,6 +1375,13 @@ class FirebaseDairyRepository implements DairyRepository {
     required String phone,
     required String neighborhood,
   }) async {
+    if (!_firestoreWritable) {
+      return _fallback.addRider(
+        name: name,
+        phone: phone,
+        neighborhood: neighborhood,
+      );
+    }
     final uid = 'rider_${DateTime.now().millisecondsSinceEpoch}';
     await _db.collection('users').doc(uid).set(
           UserProfile(
@@ -1114,6 +1402,14 @@ class FirebaseDairyRepository implements DairyRepository {
     required double refundAmount,
     required String adminNote,
   }) async {
+    if (!_firestoreWritable) {
+      return _fallback.resolveComplaint(
+        complaintId: complaintId,
+        refund: refund,
+        refundAmount: refundAmount,
+        adminNote: adminNote,
+      );
+    }
     final compRef = _db.collection('complaints').doc(complaintId);
     final compSnap = await compRef.get();
     if (!compSnap.exists || compSnap.data() == null) return;
@@ -1137,11 +1433,15 @@ class FirebaseDairyRepository implements DairyRepository {
   }
 
   @override
-  Future<void> updateSettings(AppSettings settings) =>
-      _db.collection('settings').doc('app').set(settings.toMap());
+  Future<void> updateSettings(AppSettings settings) => _firestoreWritable
+      ? _db.collection('settings').doc('app').set(settings.toMap())
+      : _fallback.updateSettings(settings);
 
   @override
   Future<int> runLockoutSweep(String dateStr) async {
+    if (!_firestoreWritable) {
+      return _fallback.runLockoutSweep(dateStr);
+    }
     final pending = await _db
         .collection('deliveries')
         .where('deliveryDate', isEqualTo: dateStr)

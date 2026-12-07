@@ -6,7 +6,6 @@ import '../../../core/repositories/dairy_repository.dart';
 import '../../../core/services/ist_clock.dart';
 import '../../../core/services/offline_queue_service.dart';
 import '../../../core/widgets/dairy_widgets.dart';
-import '../../auth/bloc/auth_bloc.dart';
 import '../bloc/rider_bloc.dart';
 import 'delivery_details_page.dart';
 import 'offline_queue_page.dart';
@@ -28,7 +27,7 @@ class _RiderHomePageState extends State<RiderHomePage> {
       create: (context) => RiderBloc(
         context.read<DairyRepository>(),
         context.read<OfflineQueueService>(),
-      )..add(RiderStarted(widget.user.uid)),
+      )..add(RiderStarted(widget.user.uid, initialRider: widget.user)),
       child: BlocConsumer<RiderBloc, RiderState>(
         listenWhen: (prev, curr) => curr.feedbackMessage != null,
         listener: (context, state) {
@@ -53,9 +52,8 @@ class _RiderHomePageState extends State<RiderHomePage> {
             appBar: AppBar(
               leading: IconButton(
                 icon: const Icon(Icons.logout_rounded),
-                tooltip: 'Switch Account / Logout',
-                onPressed: () =>
-                    context.read<AuthBloc>().add(const AuthLogoutRequested()),
+                tooltip: 'Logout',
+                onPressed: () => showLogoutConfirmationDialog(context),
               ),
               title: const Text("Today's Route"),
               actions: [
