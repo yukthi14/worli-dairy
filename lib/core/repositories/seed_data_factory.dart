@@ -231,7 +231,7 @@ class SeedDataFactory {
 
       if (!isNewAccount) {
         final product = products[i % 2];
-        final qty = i % 4 == 0 ? 2 : 1;
+        final qty = (!isPrimary && i % 4 == 0) ? 2 : 1;
         final sub = Subscription(
           id: 'sub_${uid}_${product.id}',
           userId: uid,

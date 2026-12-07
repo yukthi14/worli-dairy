@@ -75,9 +75,9 @@ class _DeliveryCalendarPageState extends State<DeliveryCalendarPage> {
                       ],
                     ),
                     const SizedBox(height: 10),
-                    const Row(
+                    Row(
                       mainAxisAlignment: MainAxisAlignment.spaceAround,
-                      children: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+                      children: const ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
                           .map((d) => SizedBox(
                                 width: 38,
                                 child: Text(

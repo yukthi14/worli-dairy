@@ -54,7 +54,7 @@ class FirebaseDairyRepository implements DairyRepository {
     final res = await _post('/auth/verify-otp', {
       'phone': phone,
       'otp': otp,
-      if (name != null) 'name': name,
+      'name': ?name,
     });
     final customToken = res['customToken'] as String;
     await _auth.signInWithCustomToken(customToken);
@@ -142,7 +142,7 @@ class FirebaseDairyRepository implements DairyRepository {
     DateTime? nowOverrideUtc,
   }) async {
     final res = await _post('/subscriptions/upsert', {
-      if (subscriptionId != null) 'subscriptionId': subscriptionId,
+      'subscriptionId': ?subscriptionId,
       'productId': productId,
       'quantity': quantity,
       'frequency': frequency.name,
@@ -245,7 +245,7 @@ class FirebaseDairyRepository implements DairyRepository {
   }) async {
     final res = await _post('/wallet/razorpay/create-order', {
       'amountInr': amountInr,
-      if (offerId != null) 'offerId': offerId,
+      'offerId': ?offerId,
     });
     return RazorpayOrderInfo(
       orderId: res['orderId'] as String,
@@ -319,8 +319,7 @@ class FirebaseDairyRepository implements DairyRepository {
         'bottlesCollected': bottlesCollected,
         'codCollected': codCollected,
         'actionId': actionId,
-        if (offlineCapturedAtIso != null)
-          'offlineCapturedAtIso': offlineCapturedAtIso,
+        'offlineCapturedAtIso': ?offlineCapturedAtIso,
       });
       return SyncBatchItemResult(
         actionId: actionId,

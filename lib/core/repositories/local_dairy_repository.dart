@@ -40,11 +40,18 @@ class LocalDairyRepository implements DairyRepository {
     if (!_tick.isClosed) _tick.add(_version);
   }
 
-  Stream<T> _reactive<T>(T Function() selector) async* {
-    yield selector();
-    await for (final _ in _tick.stream) {
-      yield selector();
-    }
+  Stream<T> _reactive<T>(T Function() selector) {
+    return Stream<T>.multi((controller) {
+      controller.add(selector());
+      final sub = _tick.stream.listen(
+        (_) {
+          if (!controller.isClosed) controller.add(selector());
+        },
+        onError: controller.addError,
+        onDone: controller.close,
+      );
+      controller.onCancel = sub.cancel;
+    });
   }
 
   @override

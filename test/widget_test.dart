@@ -1,30 +1,32 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-
-import 'package:worli_dairy/main.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:worli_dairy/app/app.dart';
+import 'package:worli_dairy/core/repositories/local_dairy_repository.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  TestWidgetsFlutterBinding.ensureInitialized();
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
+  testWidgets('Renders DairyDelight login and logs into Consumer Home',
+      (WidgetTester tester) async {
+    final repo = LocalDairyRepository();
+    await tester.pumpWidget(DairyDelightApp(repository: repo));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    expect(find.text('DairyDelight'), findsOneWidget);
+    expect(find.text('Login with Phone'), findsOneWidget);
+
+    await tester.tap(find.text('Consumer (Active)'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.textContaining('Good Morning, Yukthi!'), findsOneWidget);
+    expect(find.text('Delivery Streak'), findsOneWidget);
+    expect(find.text('Wallet Balance'), findsOneWidget);
   });
 }

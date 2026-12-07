@@ -25,13 +25,11 @@ class _RiderStreamUpdated extends RiderEvent {
     this.stops,
     this.settings,
     this.rider,
-    this.queuedActions,
   });
 
   final List<DeliveryStop>? stops;
   final AppSettings? settings;
   final UserProfile? rider;
-  final List<OfflineDeliveryAction>? queuedActions;
 }
 
 class RiderConnectivityChanged extends RiderEvent {
@@ -251,7 +249,6 @@ class RiderBloc extends Bloc<RiderEvent, RiderState> {
         rider: event.rider,
         stops: event.stops,
         settings: event.settings,
-        queuedActions: event.queuedActions,
       ),
     );
   }

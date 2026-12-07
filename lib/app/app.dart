@@ -14,11 +14,11 @@ class DairyDelightApp extends StatelessWidget {
   const DairyDelightApp({
     super.key,
     required this.repository,
-    OfflineQueueService? offlineQueueService,
-  }) : _offlineQueueService = offlineQueueService;
+    this.offlineQueueService,
+  });
 
   final DairyRepository repository;
-  final OfflineQueueService? _offlineQueueService;
+  final OfflineQueueService? offlineQueueService;
 
   @override
   Widget build(BuildContext context) {
@@ -26,7 +26,7 @@ class DairyDelightApp extends StatelessWidget {
       providers: [
         RepositoryProvider<DairyRepository>.value(value: repository),
         RepositoryProvider<OfflineQueueService>(
-          create: (_) => _offlineQueueService ?? OfflineQueueService(),
+          create: (_) => offlineQueueService ?? OfflineQueueService(),
         ),
       ],
       child: BlocProvider(
