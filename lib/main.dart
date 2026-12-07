@@ -24,5 +24,12 @@ Future<void> main() async {
     repository = LocalDairyRepository();
   }
 
-  runApp(DairyDelightApp(repository: repository));
+  final initialUser = await repository.getCachedCurrentUser();
+
+  runApp(
+    DairyDelightApp(
+      repository: repository,
+      initialUser: initialUser,
+    ),
+  );
 }

@@ -96,6 +96,9 @@ class LocalDairyRepository implements DairyRepository {
   Future<UserProfile?> getCurrentUser() async => _currentUser;
 
   @override
+  Future<UserProfile?> getCachedCurrentUser() async => _currentUser;
+
+  @override
   Future<void> logout() async {
     _currentUser = null;
   }

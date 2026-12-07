@@ -42,6 +42,10 @@ class AuthInitial extends AuthState {
   const AuthInitial();
 }
 
+class AuthCheckingSession extends AuthState {
+  const AuthCheckingSession();
+}
+
 class AuthLoading extends AuthState {
   const AuthLoading();
 }
@@ -63,7 +67,10 @@ class AuthUnauthenticated extends AuthState {
 }
 
 class AuthBloc extends Bloc<AuthEvent, AuthState> {
-  AuthBloc(this._repository) : super(const AuthInitial()) {
+  AuthBloc(this._repository, {UserProfile? initialUser})
+      : super(initialUser != null
+            ? AuthAuthenticated(initialUser)
+            : const AuthInitial()) {
     on<AuthCheckRequested>(_onCheck);
     on<AuthPhoneOtpSubmitted>(_onPhoneOtp);
     on<AuthLogoutRequested>(_onLogout);
@@ -73,8 +80,28 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
 
   Future<void> _onCheck(
       AuthCheckRequested event, Emitter<AuthState> emit) async {
-    emit(const AuthLoading());
+    if (state is AuthAuthenticated) {
+      // Silently refresh profile in background without interrupting active screen
+      try {
+        final fresh = await _repository.getCurrentUser();
+        if (fresh != null) {
+          emit(AuthAuthenticated(fresh));
+        }
+      } catch (_) {}
+      return;
+    }
+
+    emit(const AuthCheckingSession());
     try {
+      final cached = await _repository.getCachedCurrentUser();
+      if (cached != null) {
+        emit(AuthAuthenticated(cached));
+        final fresh = await _repository.getCurrentUser();
+        if (fresh != null) {
+          emit(AuthAuthenticated(fresh));
+        }
+        return;
+      }
       final user = await _repository.getCurrentUser();
       if (user != null) {
         emit(AuthAuthenticated(user));

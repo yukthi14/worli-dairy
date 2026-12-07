@@ -107,11 +107,6 @@ class _DeliveryDetailsPageState extends State<DeliveryDetailsPage> {
               RouteMapPreviewCard(
                 stop: stop,
                 height: 170,
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => NavigationPage(stop: stop),
-                  ),
-                ),
               ),
               const SizedBox(height: 12),
               if (isLocked && isPending)
@@ -208,30 +203,10 @@ class _DeliveryDetailsPageState extends State<DeliveryDetailsPage> {
                         ),
                       ),
                       const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: () {
-                                Navigator.of(context).push(
-                                  MaterialPageRoute<void>(
-                                    builder: (_) => NavigationPage(stop: stop),
-                                  ),
-                                );
-                              },
-                              icon: const Icon(Icons.map_outlined),
-                              label: const Text('Route Map'),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: ElevatedButton.icon(
-                              onPressed: () => openStopInMaps(context, stop),
-                              icon: const Icon(Icons.directions_rounded),
-                              label: const Text('Google Maps'),
-                            ),
-                          ),
-                        ],
+                      ElevatedButton.icon(
+                        onPressed: () => openStopInMaps(context, stop),
+                        icon: const Icon(Icons.directions_rounded),
+                        label: const Text('Open in Google Maps'),
                       ),
                     ],
                   ),

@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:worli_dairy/app/app.dart';
+import 'package:worli_dairy/core/models/user_profile.dart';
 import 'package:worli_dairy/core/repositories/local_dairy_repository.dart';
 
 void main() {
@@ -63,5 +64,26 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('Procurement & Packing Sheet'), findsOneWidget);
+  });
+
+  testWidgets('Opens directly into logged-in role without flashing LoginPage',
+      (WidgetTester tester) async {
+    final repo = LocalDairyRepository();
+    const cachedUser = UserProfile(
+      uid: 'cust_1',
+      name: 'Yukthi Achar',
+      phone: '+919800000001',
+      role: UserRole.consumer,
+      walletBalance: 420,
+      streakCount: 30,
+    );
+
+    await tester.pumpWidget(
+      DairyDelightApp(repository: repo, initialUser: cachedUser),
+    );
+    await tester.pump();
+
+    expect(find.text('Login with Phone'), findsNothing);
+    expect(find.textContaining('Good Morning, Yukthi!'), findsOneWidget);
   });
 }

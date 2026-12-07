@@ -76,6 +76,7 @@ abstract class DairyRepository {
     String? name,
   });
   Future<UserProfile?> getCurrentUser();
+  Future<UserProfile?> getCachedCurrentUser();
   Future<void> logout();
 
   // Streams / Queries

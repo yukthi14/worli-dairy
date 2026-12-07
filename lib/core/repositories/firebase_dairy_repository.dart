@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -25,6 +26,7 @@ class FirebaseDairyRepository implements DairyRepository {
   final FirebaseAuth _auth;
   final LocalDairyRepository _fallback;
   static const _activeUidKey = 'dd_active_firebase_uid';
+  static const _cachedUserKey = 'dd_cached_user_profile_v1';
 
   bool _seededChecked = false;
   bool _firestoreWritable = true;
@@ -259,7 +261,24 @@ class FirebaseDairyRepository implements DairyRepository {
 
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_activeUidKey, user.uid);
+    await prefs.setString(_cachedUserKey, jsonEncode(user.toMap()));
     return user;
+  }
+
+  @override
+  Future<UserProfile?> getCachedCurrentUser() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_cachedUserKey);
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        return UserProfile.fromMap(
+          Map<String, dynamic>.from(jsonDecode(raw) as Map),
+        );
+      } catch (_) {}
+    }
+    final uid = prefs.getString(_activeUidKey);
+    if (uid == null) return null;
+    return _fallback.watchUser(uid).first;
   }
 
   @override
@@ -276,17 +295,20 @@ class FirebaseDairyRepository implements DairyRepository {
             .get()
             .timeout(const Duration(seconds: 3));
         if (snap.exists && snap.data() != null) {
-          return UserProfile.fromMap(snap.data()!);
+          final fresh = UserProfile.fromMap(snap.data()!);
+          await prefs.setString(_cachedUserKey, jsonEncode(fresh.toMap()));
+          return fresh;
         }
       } catch (_) {}
     }
-    return _fallback.watchUser(uid).first;
+    return getCachedCurrentUser();
   }
 
   @override
   Future<void> logout() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_activeUidKey);
+    await prefs.remove(_cachedUserKey);
     await _fallback.logout();
   }
 
