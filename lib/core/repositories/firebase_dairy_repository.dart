@@ -20,7 +20,10 @@ class FirebaseDairyRepository implements DairyRepository {
     LocalDairyRepository? fallback,
   })  : _db = firestore ?? FirebaseFirestore.instance,
         _auth = auth ?? FirebaseAuth.instance,
-        _fallback = fallback ?? LocalDairyRepository();
+        _fallback = fallback ?? LocalDairyRepository(persistToPrefs: true);
+
+  @override
+  Future<void> init() => _fallback.init();
 
   final FirebaseFirestore _db;
   final FirebaseAuth _auth;
@@ -314,8 +317,10 @@ class FirebaseDairyRepository implements DairyRepository {
       } catch (_) {}
     }
     final uid = prefs.getString(_activeUidKey);
-    if (uid == null) return null;
-    return _fallback.watchUser(uid).first;
+    if (uid != null) {
+      return _fallback.watchUser(uid).first;
+    }
+    return null;
   }
 
   @override
@@ -361,14 +366,27 @@ class FirebaseDairyRepository implements DairyRepository {
 
   @override
   Stream<UserProfile?> watchUser(String uid) => _streamWithFallback(
-        _db.collection('users').doc(uid).snapshots().map(
-              (s) => s.exists && s.data() != null
-                  ? UserProfile.fromMap(s.data()!)
-                  : null,
-            ),
-        () => _fallback.watchUser(uid),
+        _db.collection('users').doc(uid).snapshots().map((s) {
+          if (!s.exists || s.data() == null) return null;
+          final u = UserProfile.fromMap(s.data()!);
+          unawaited(_cacheUserProfile(u));
+          return u;
+        }),
+        () => _fallback.watchUser(uid).map((u) {
+          if (u != null) unawaited(_cacheUserProfile(u));
+          return u;
+        }),
         isEmptyCheck: (u) => u == null,
       );
+
+  Future<void> _cacheUserProfile(UserProfile user) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getString(_activeUidKey) == user.uid) {
+        await prefs.setString(_cachedUserKey, jsonEncode(user.toMap()));
+      }
+    } catch (_) {}
+  }
 
   @override
   Stream<List<Product>> watchProducts() => _streamWithFallback(

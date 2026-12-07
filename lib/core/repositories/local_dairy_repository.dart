@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../config/app_config.dart';
 import '../models/models.dart';
 import '../services/ist_clock.dart';
@@ -9,7 +11,10 @@ import 'seed_data_factory.dart';
 /// Active when `firebase_options.dart` still holds placeholder keys so the entire app
 /// works out-of-the-box with one source of truth across Consumer, Rider, and Admin.
 class LocalDairyRepository implements DairyRepository {
-  LocalDairyRepository({DateTime? initialNowUtc}) {
+  LocalDairyRepository({
+    DateTime? initialNowUtc,
+    this.persistToPrefs = false,
+  }) {
     final bundle = SeedDataFactory.create(nowUtc: initialNowUtc);
     _settings = bundle.settings;
     _products = List.of(bundle.products);
@@ -20,6 +25,9 @@ class LocalDairyRepository implements DairyRepository {
     _offers = List.of(bundle.offers);
     _complaints = List.of(bundle.complaints);
   }
+
+  final bool persistToPrefs;
+  static const _storePrefsKey = 'dd_local_store_v1';
 
   late AppSettings _settings;
   late List<Product> _products;
@@ -36,9 +44,87 @@ class LocalDairyRepository implements DairyRepository {
   final _tick = StreamController<int>.broadcast();
   int _version = 0;
 
+  @override
+  Future<void> init() async {
+    if (!persistToPrefs) return;
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_storePrefsKey);
+    if (raw == null || raw.isEmpty) return;
+    try {
+      final data = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+      if (data['settings'] != null) {
+        _settings = AppSettings.fromMap(
+            Map<String, dynamic>.from(data['settings'] as Map));
+      }
+      if (data['products'] != null) {
+        _products = (data['products'] as List<dynamic>)
+            .map((e) => Product.fromMap(Map<String, dynamic>.from(e as Map)))
+            .toList();
+      }
+      if (data['users'] != null) {
+        _users = (data['users'] as List<dynamic>)
+            .map((e) => UserProfile.fromMap(Map<String, dynamic>.from(e as Map)))
+            .toList();
+      }
+      if (data['subscriptions'] != null) {
+        _subscriptions = (data['subscriptions'] as List<dynamic>)
+            .map((e) =>
+                Subscription.fromMap(Map<String, dynamic>.from(e as Map)))
+            .toList();
+      }
+      if (data['deliveries'] != null) {
+        _deliveries = (data['deliveries'] as List<dynamic>)
+            .map((e) =>
+                DeliveryStop.fromMap(Map<String, dynamic>.from(e as Map)))
+            .toList();
+      }
+      if (data['transactions'] != null) {
+        _transactions = (data['transactions'] as List<dynamic>)
+            .map((e) =>
+                WalletTransaction.fromMap(Map<String, dynamic>.from(e as Map)))
+            .toList();
+      }
+      if (data['offers'] != null) {
+        _offers = (data['offers'] as List<dynamic>)
+            .map((e) => Offer.fromMap(Map<String, dynamic>.from(e as Map)))
+            .toList();
+      }
+      if (data['complaints'] != null) {
+        _complaints = (data['complaints'] as List<dynamic>)
+            .map((e) => Complaint.fromMap(Map<String, dynamic>.from(e as Map)))
+            .toList();
+      }
+      if (data['idempotencyKeys'] != null) {
+        _processedIdempotencyKeys
+          ..clear()
+          ..addAll(List<String>.from(data['idempotencyKeys'] as List));
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveToPrefs() async {
+    if (!persistToPrefs) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final payload = jsonEncode({
+        'settings': _settings.toMap(),
+        'products': _products.map((e) => e.toMap()).toList(),
+        'users': _users.map((e) => e.toMap()).toList(),
+        'subscriptions': _subscriptions.map((e) => e.toMap()).toList(),
+        'deliveries': _deliveries.map((e) => e.toMap()).toList(),
+        'transactions': _transactions.map((e) => e.toMap()).toList(),
+        'offers': _offers.map((e) => e.toMap()).toList(),
+        'complaints': _complaints.map((e) => e.toMap()).toList(),
+        'idempotencyKeys': _processedIdempotencyKeys.toList(),
+      });
+      await prefs.setString(_storePrefsKey, payload);
+    } catch (_) {}
+  }
+
   void _emit() {
     _version++;
     if (!_tick.isClosed) _tick.add(_version);
+    unawaited(_saveToPrefs());
   }
 
   Stream<T> _reactive<T>(T Function() selector) {
@@ -538,6 +624,7 @@ class LocalDairyRepository implements DairyRepository {
 
     _users[uIdx] = _users[uIdx].copyWith(walletBalance: balance);
     _emit();
+    await _saveToPrefs();
 
     return ActionResult(
       ok: true,

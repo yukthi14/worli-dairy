@@ -1,9 +1,15 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:worli_dairy/core/models/models.dart';
 import 'package:worli_dairy/core/repositories/local_dairy_repository.dart';
 import 'package:worli_dairy/core/services/ist_clock.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
   group('IST Clock & Cutoff / Lockout Rules', () {
     const settings = AppSettings();
 
@@ -195,6 +201,29 @@ void main() {
         nowOverrideUtc: sync720Utc,
       );
       expect(graceSync.status, 'processed');
+    });
+
+    test('persisted wallet recharge survives simulated app restart', () async {
+      final repo1 = LocalDairyRepository(persistToPrefs: true);
+      await repo1.init();
+
+      final order = await repo1.createRazorpayOrder(
+        userId: 'cust_1',
+        amountInr: 2000,
+        offerId: 'off_2000_bonus',
+      );
+      await repo1.verifyRazorpayPayment(
+        userId: 'cust_1',
+        orderId: order.orderId,
+        paymentId: 'pay_persist_001',
+        signature: 'sig_ok',
+      );
+
+      // Simulate app restart with fresh repository instance
+      final repo2 = LocalDairyRepository(persistToPrefs: true);
+      await repo2.init();
+      final restoredUser = await repo2.watchUser('cust_1').first;
+      expect(restoredUser!.walletBalance, 2520);
     });
   });
 }

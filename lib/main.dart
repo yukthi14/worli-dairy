@@ -18,12 +18,13 @@ Future<void> main() async {
       );
       repository = FirebaseDairyRepository();
     } catch (_) {
-      repository = LocalDairyRepository();
+      repository = LocalDairyRepository(persistToPrefs: true);
     }
   } else {
-    repository = LocalDairyRepository();
+    repository = LocalDairyRepository(persistToPrefs: true);
   }
- 
+
+  await repository.init();
   final initialUser = await repository.getCachedCurrentUser();
 
   runApp(

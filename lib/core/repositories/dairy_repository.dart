@@ -69,6 +69,8 @@ class SyncBatchItemResult {
 }
 
 abstract class DairyRepository {
+  Future<void> init();
+
   // Auth
   Future<UserProfile> loginWithPhoneOtp({
     required String phone,
