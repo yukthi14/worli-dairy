@@ -14,6 +14,7 @@ class WalletPage extends StatefulWidget {
 
 class _WalletPageState extends State<WalletPage> {
   bool _showTransactionsTab = false;
+  bool _isRedirectingToRazorpay = false;
   double _selectedAmount = 2000;
   String? _selectedOfferId = 'off_2000_bonus';
   final _amountController = TextEditingController(text: '2000');
@@ -56,6 +57,9 @@ class _WalletPageState extends State<WalletPage> {
                 curr.feedbackMessage != prev.feedbackMessage),
         listener: (context, state) {
           if (state.feedbackMessage != null) {
+            if (_isRedirectingToRazorpay) {
+              setState(() => _isRedirectingToRazorpay = false);
+            }
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
                 content: Text(state.feedbackMessage!),
@@ -79,6 +83,9 @@ class _WalletPageState extends State<WalletPage> {
                 ? 'Wallet Recharge + ₹${order.previewBonusInr.toInt()} Offer Bonus'
                 : 'Dairy Delivery App Wallet Recharge',
             onCompleted: (result) {
+              if (mounted) {
+                setState(() => _isRedirectingToRazorpay = false);
+              }
               if (result.success) {
                 bloc.add(
                   ConsumerRazorpayPaymentVerified(
@@ -353,10 +360,12 @@ class _WalletPageState extends State<WalletPage> {
                           ),
                         ],
                         const SizedBox(height: 16),
-                        ElevatedButton.icon(
-                          onPressed: state.isBusy
+                        ElevatedButton(
+                          onPressed: (state.isBusy || _isRedirectingToRazorpay)
                               ? null
                               : () {
+                                  setState(
+                                      () => _isRedirectingToRazorpay = true);
                                   context.read<ConsumerBloc>().add(
                                         ConsumerRazorpayOrderRequested(
                                           amountInr: _selectedAmount,
@@ -364,10 +373,23 @@ class _WalletPageState extends State<WalletPage> {
                                         ),
                                       );
                                 },
-                          icon: const Icon(Icons.payment_rounded),
-                          label: Text(
-                            'Pay ₹${_selectedAmount.toInt()}',
-                          ),
+                          child: (state.isBusy || _isRedirectingToRazorpay)
+                              ? const SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.2,
+                                    color: AppColors.white,
+                                  ),
+                                )
+                              : Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    const Icon(Icons.payment_rounded),
+                                    const SizedBox(width: 8),
+                                    Text('Pay ₹${_selectedAmount.toInt()}'),
+                                  ],
+                                ),
                         ),
                       ],
                     ),
