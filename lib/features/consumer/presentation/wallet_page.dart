@@ -50,9 +50,20 @@ class _WalletPageState extends State<WalletPage> {
       appBar: AppBar(title: const Text('Wallet')),
       body: BlocConsumer<ConsumerBloc, ConsumerState>(
         listenWhen: (prev, curr) =>
-            curr.pendingRazorpayOrder != null &&
-            prev.pendingRazorpayOrder != curr.pendingRazorpayOrder,
+            (curr.pendingRazorpayOrder != null &&
+                prev.pendingRazorpayOrder != curr.pendingRazorpayOrder) ||
+            (curr.feedbackMessage != null &&
+                curr.feedbackMessage != prev.feedbackMessage),
         listener: (context, state) {
+          if (state.feedbackMessage != null) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(state.feedbackMessage!),
+                backgroundColor:
+                    state.isError ? AppColors.errorRed : AppColors.successGreen,
+              ),
+            );
+          }
           final order = state.pendingRazorpayOrder;
           final user = state.user;
           if (order == null || user == null) return;

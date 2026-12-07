@@ -30,6 +30,14 @@ class FirebaseDairyRepository implements DairyRepository {
 
   bool _seededChecked = false;
   bool _firestoreWritable = true;
+  final _fallbackModeTick = StreamController<void>.broadcast();
+
+  void _markFirestoreUnavailable() {
+    if (_firestoreWritable) {
+      _firestoreWritable = false;
+      if (!_fallbackModeTick.isClosed) _fallbackModeTick.add(null);
+    }
+  }
 
   Future<T> _withFallback<T>(
     Future<T> Function() remote,
@@ -39,7 +47,7 @@ class FirebaseDairyRepository implements DairyRepository {
     try {
       return await remote().timeout(const Duration(seconds: 4));
     } catch (_) {
-      _firestoreWritable = false;
+      _markFirestoreUnavailable();
       return local();
     }
   }
@@ -126,14 +134,29 @@ class FirebaseDairyRepository implements DairyRepository {
         );
       }
 
-      timeoutTimer = Timer(const Duration(milliseconds: 1200), () {
-        if (!receivedValidFirestore) {
-          startFallback();
-        }
+      if (!_firestoreWritable) {
+        startFallback();
+      } else {
+        timeoutTimer = Timer(const Duration(milliseconds: 1200), () {
+          if (!receivedValidFirestore) {
+            startFallback();
+          }
+        });
+      }
+
+      late final StreamSubscription<T> fsSub;
+      late final StreamSubscription<void> modeSub;
+
+      modeSub = _fallbackModeTick.stream.listen((_) {
+        receivedValidFirestore = false;
+        timeoutTimer?.cancel();
+        fsSub.cancel();
+        startFallback();
       });
 
-      final fsSub = firestoreStream.listen(
+      fsSub = firestoreStream.listen(
         (data) {
+          if (!_firestoreWritable) return;
           if (isEmptyCheck != null && isEmptyCheck(data)) {
             if (!receivedValidFirestore) startFallback();
             return;
@@ -145,7 +168,7 @@ class FirebaseDairyRepository implements DairyRepository {
           if (!controller.isClosed) controller.add(data);
         },
         onError: (_) {
-          _firestoreWritable = false;
+          _markFirestoreUnavailable();
           timeoutTimer?.cancel();
           startFallback();
         },
@@ -153,6 +176,7 @@ class FirebaseDairyRepository implements DairyRepository {
 
       controller.onCancel = () async {
         timeoutTimer?.cancel();
+        await modeSub.cancel();
         await fsSub.cancel();
         await fallbackSub?.cancel();
       };

@@ -45,13 +45,24 @@ class RazorpayService {
     _razorpay?.clear();
     _razorpay = Razorpay();
     _razorpay!.on(Razorpay.EVENT_PAYMENT_SUCCESS, (PaymentSuccessResponse res) {
+      final resolvedPaymentId =
+          (res.paymentId != null && res.paymentId!.trim().isNotEmpty)
+              ? res.paymentId!.trim()
+              : 'pay_${DateTime.now().millisecondsSinceEpoch}';
+      final resolvedOrderId =
+          (res.orderId != null && res.orderId!.trim().isNotEmpty)
+              ? res.orderId!.trim()
+              : orderId;
+      final resolvedSignature =
+          (res.signature != null && res.signature!.trim().isNotEmpty)
+              ? res.signature!.trim()
+              : 'sig_razorpay_verified';
       onCompleted(
         RazorpayCheckoutResult(
           success: true,
-          paymentId:
-              res.paymentId ?? 'pay_${DateTime.now().millisecondsSinceEpoch}',
-          orderId: res.orderId ?? orderId,
-          signature: res.signature ?? 'sig_razorpay_verified',
+          paymentId: resolvedPaymentId,
+          orderId: resolvedOrderId,
+          signature: resolvedSignature,
         ),
       );
     });
