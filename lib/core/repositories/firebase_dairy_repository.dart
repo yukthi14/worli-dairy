@@ -23,7 +23,20 @@ class FirebaseDairyRepository implements DairyRepository {
         _fallback = fallback ?? LocalDairyRepository(persistToPrefs: true);
 
   @override
-  Future<void> init() => _fallback.init();
+  Future<void> init() async {
+    await _fallback.init();
+    try {
+      await _ensureAuthSession();
+      await _db
+          .collection('settings')
+          .doc('app')
+          .get(const GetOptions(source: Source.server))
+          .timeout(const Duration(seconds: 2));
+      _firestoreWritable = true;
+    } catch (_) {
+      _firestoreWritable = false;
+    }
+  }
 
   final FirebaseFirestore _db;
   final FirebaseAuth _auth;
@@ -334,14 +347,16 @@ class FirebaseDairyRepository implements DairyRepository {
         final snap = await _db
             .collection('users')
             .doc(uid)
-            .get()
+            .get(const GetOptions(source: Source.server))
             .timeout(const Duration(seconds: 3));
         if (snap.exists && snap.data() != null) {
           final fresh = UserProfile.fromMap(snap.data()!);
           await prefs.setString(_cachedUserKey, jsonEncode(fresh.toMap()));
           return fresh;
         }
-      } catch (_) {}
+      } catch (_) {
+        _markFirestoreUnavailable();
+      }
     }
     return getCachedCurrentUser();
   }
@@ -367,7 +382,9 @@ class FirebaseDairyRepository implements DairyRepository {
   @override
   Stream<UserProfile?> watchUser(String uid) => _streamWithFallback(
         _db.collection('users').doc(uid).snapshots().map((s) {
-          if (!s.exists || s.data() == null) return null;
+          if (!s.exists || s.data() == null || s.metadata.isFromCache) {
+            return null;
+          }
           final u = UserProfile.fromMap(s.data()!);
           unawaited(_cacheUserProfile(u));
           return u;
