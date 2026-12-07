@@ -457,7 +457,9 @@ class LocalDairyRepository implements DairyRepository {
     return RazorpayOrderInfo(
       orderId: orderId,
       amountPaise: (amountInr * 100).round(),
-      keyId: 'rzp_test_placeholder',
+      keyId: _settings.razorpayKeyId.trim().isNotEmpty
+          ? _settings.razorpayKeyId.trim()
+          : 'rzp_test_placeholder',
       previewBonusInr: previewBonus,
       appliedOfferId: validOfferId,
     );

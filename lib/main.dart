@@ -23,7 +23,7 @@ Future<void> main() async {
   } else {
     repository = LocalDairyRepository();
   }
-
+ 
   final initialUser = await repository.getCachedCurrentUser();
 
   runApp(

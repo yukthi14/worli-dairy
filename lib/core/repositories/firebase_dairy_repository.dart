@@ -801,10 +801,15 @@ class FirebaseDairyRepository implements DairyRepository {
       'createdAt': DateTime.now().toUtc().toIso8601String(),
     });
 
+    final settings = await _fetchSettings();
+    final effectiveKeyId = settings.razorpayKeyId.trim().isNotEmpty
+        ? settings.razorpayKeyId.trim()
+        : AppConfig.razorpayTestKeyId;
+
     return RazorpayOrderInfo(
       orderId: orderId,
       amountPaise: (amountInr * 100).round(),
-      keyId: AppConfig.razorpayTestKeyId,
+      keyId: effectiveKeyId,
       previewBonusInr: previewBonus,
       appliedOfferId: validOfferId,
     );

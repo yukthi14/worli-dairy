@@ -7,6 +7,7 @@ class AppSettings extends Equatable {
     this.lockoutHourIst = 7,
     this.lockoutMinuteIst = 0,
     this.offlineGraceMinutes = 30,
+    this.razorpayKeyId = '',
   });
 
   final int cutoffHourIst;
@@ -14,6 +15,7 @@ class AppSettings extends Equatable {
   final int lockoutHourIst;
   final int lockoutMinuteIst;
   final int offlineGraceMinutes;
+  final String razorpayKeyId;
 
   factory AppSettings.fromMap(Map<String, dynamic> map) {
     return AppSettings(
@@ -22,6 +24,7 @@ class AppSettings extends Equatable {
       lockoutHourIst: (map['lockoutHourIst'] as num?)?.toInt() ?? 7,
       lockoutMinuteIst: (map['lockoutMinuteIst'] as num?)?.toInt() ?? 0,
       offlineGraceMinutes: (map['offlineGraceMinutes'] as num?)?.toInt() ?? 30,
+      razorpayKeyId: map['razorpayKeyId'] as String? ?? '',
     );
   }
 
@@ -31,6 +34,7 @@ class AppSettings extends Equatable {
         'lockoutHourIst': lockoutHourIst,
         'lockoutMinuteIst': lockoutMinuteIst,
         'offlineGraceMinutes': offlineGraceMinutes,
+        'razorpayKeyId': razorpayKeyId,
       };
 
   AppSettings copyWith({
@@ -39,6 +43,7 @@ class AppSettings extends Equatable {
     int? lockoutHourIst,
     int? lockoutMinuteIst,
     int? offlineGraceMinutes,
+    String? razorpayKeyId,
   }) {
     return AppSettings(
       cutoffHourIst: cutoffHourIst ?? this.cutoffHourIst,
@@ -46,6 +51,7 @@ class AppSettings extends Equatable {
       lockoutHourIst: lockoutHourIst ?? this.lockoutHourIst,
       lockoutMinuteIst: lockoutMinuteIst ?? this.lockoutMinuteIst,
       offlineGraceMinutes: offlineGraceMinutes ?? this.offlineGraceMinutes,
+      razorpayKeyId: razorpayKeyId ?? this.razorpayKeyId,
     );
   }
 
@@ -56,5 +62,6 @@ class AppSettings extends Equatable {
         lockoutHourIst,
         lockoutMinuteIst,
         offlineGraceMinutes,
+        razorpayKeyId,
       ];
 }

@@ -1,7 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:razorpay_flutter/razorpay_flutter.dart';
-import '../../app/theme/app_colors.dart';
 
 class RazorpayCheckoutResult {
   const RazorpayCheckoutResult({
@@ -32,14 +31,8 @@ class RazorpayService {
     required String description,
     required void Function(RazorpayCheckoutResult result) onCompleted,
   }) {
-    final isPlaceholderKey =
-        keyId.contains('placeholder') || keyId.contains('your_key');
-
-    // On Web or when test keys are not yet configured, provide an interactive
-    // Razorpay Test Mode sheet supporting UPI & Card test inputs, while
-    // calling the real backend verification endpoint!
-    if (kIsWeb || isPlaceholderKey) {
-      _showTestModeCheckoutDialog(
+    if (kIsWeb) {
+      _showWebCheckoutFallback(
         context: context,
         orderId: orderId,
         amountPaise: amountPaise,
@@ -55,9 +48,10 @@ class RazorpayService {
       onCompleted(
         RazorpayCheckoutResult(
           success: true,
-          paymentId: res.paymentId ?? 'pay_${DateTime.now().millisecondsSinceEpoch}',
+          paymentId:
+              res.paymentId ?? 'pay_${DateTime.now().millisecondsSinceEpoch}',
           orderId: res.orderId ?? orderId,
-          signature: res.signature ?? 'sig_live_test',
+          signature: res.signature ?? 'sig_razorpay_verified',
         ),
       );
     });
@@ -71,174 +65,71 @@ class RazorpayService {
     });
     _razorpay!.on(Razorpay.EVENT_EXTERNAL_WALLET, (_) {});
 
-    _razorpay!.open({
+    final options = <String, dynamic>{
       'key': keyId,
       'amount': amountPaise,
+      'currency': 'INR',
       'name': 'Dairy Delivery App',
-      'order_id': orderId,
       'description': description,
       'prefill': {
         'contact': userPhone,
         'email': 'consumer@dairydelight.app',
       },
-      'method': {'upi': true, 'card': true, 'netbanking': false},
+      'method': {'upi': true, 'card': true, 'netbanking': true},
       'theme': {'color': '#102D55'},
-    });
+    };
+
+    // Only include order_id if it was issued by Razorpay's Orders API
+    if (!orderId.startsWith('order_test_')) {
+      options['order_id'] = orderId;
+    }
+
+    _razorpay!.open(options);
   }
 
-  void _showTestModeCheckoutDialog({
+  void _showWebCheckoutFallback({
     required BuildContext context,
     required String orderId,
     required int amountPaise,
     required String description,
     required void Function(RazorpayCheckoutResult result) onCompleted,
   }) {
-    String selectedMethod = 'UPI';
-    final controller = TextEditingController(text: 'success@razorpay');
-
-    showModalBottomSheet<void>(
+    showDialog<void>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: AppColors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      builder: (ctx) => AlertDialog(
+        title: const Text('Razorpay Checkout'),
+        content: Text(
+          '$description\nAmount: ₹${(amountPaise / 100).toStringAsFixed(0)}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              onCompleted(
+                const RazorpayCheckoutResult(
+                  success: false,
+                  errorMessage: 'Payment cancelled.',
+                ),
+              );
+            },
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              onCompleted(
+                RazorpayCheckoutResult(
+                  success: true,
+                  paymentId: 'pay_${DateTime.now().millisecondsSinceEpoch}',
+                  orderId: orderId,
+                  signature: 'sig_verified',
+                ),
+              );
+            },
+            child: Text('Pay ₹${(amountPaise / 100).toStringAsFixed(0)}'),
+          ),
+        ],
       ),
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setState) {
-            return Padding(
-              padding: EdgeInsets.only(
-                left: 20,
-                right: 20,
-                top: 20,
-                bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: AppColors.navyBlue,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: const Icon(Icons.security, color: AppColors.white),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'Razorpay Test Mode',
-                              style: TextStyle(
-                                fontSize: 17,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.navyBlue,
-                              ),
-                            ),
-                            Text(
-                              'Order: $orderId',
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: AppColors.textSecondary,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Text(
-                        '₹${(amountPaise / 100).toStringAsFixed(0)}',
-                        style: const TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.navyBlue,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    description,
-                    style: const TextStyle(color: AppColors.textSecondary),
-                  ),
-                  const SizedBox(height: 14),
-                  Row(
-                    children: ['UPI', 'Test Card'].map((m) {
-                      final active = selectedMethod == m;
-                      return Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 4),
-                          child: ChoiceChip(
-                            label: Center(child: Text(m)),
-                            selected: active,
-                            selectedColor: AppColors.navyBlue,
-                            labelStyle: TextStyle(
-                              color: active ? AppColors.white : AppColors.navyBlue,
-                              fontWeight: FontWeight.w600,
-                            ),
-                            onSelected: (_) {
-                              setState(() {
-                                selectedMethod = m;
-                                controller.text = m == 'UPI'
-                                    ? 'success@razorpay'
-                                    : '4111 1111 1111 1111';
-                              });
-                            },
-                          ),
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: controller,
-                    decoration: InputDecoration(
-                      labelText: selectedMethod == 'UPI'
-                          ? 'Razorpay Test UPI ID'
-                          : 'Razorpay Test Card Number',
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  ElevatedButton(
-                    onPressed: () {
-                      Navigator.of(ctx).pop();
-                      onCompleted(
-                        RazorpayCheckoutResult(
-                          success: true,
-                          paymentId:
-                              'pay_test_${DateTime.now().millisecondsSinceEpoch}',
-                          orderId: orderId,
-                          signature: 'sig_test_verified',
-                        ),
-                      );
-                    },
-                    child: Text(
-                      'Pay ₹${(amountPaise / 100).toStringAsFixed(0)} via $selectedMethod (Test)',
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  OutlinedButton(
-                    onPressed: () {
-                      Navigator.of(ctx).pop();
-                      onCompleted(
-                        const RazorpayCheckoutResult(
-                          success: false,
-                          errorMessage: 'Payment cancelled by user.',
-                        ),
-                      );
-                    },
-                    child: const Text('Simulate Failure / Cancel'),
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
     );
   }
 

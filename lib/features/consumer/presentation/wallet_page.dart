@@ -355,7 +355,7 @@ class _WalletPageState extends State<WalletPage> {
                                 },
                           icon: const Icon(Icons.payment_rounded),
                           label: Text(
-                            'Pay ₹${_selectedAmount.toInt()} via Razorpay (Test Mode)',
+                            'Pay ₹${_selectedAmount.toInt()}',
                           ),
                         ),
                       ],

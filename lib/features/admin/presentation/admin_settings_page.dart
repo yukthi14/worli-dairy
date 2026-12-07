@@ -17,7 +17,16 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
   late int _lockoutHour;
   late int _lockoutMinute;
   late int _graceMins;
+  late TextEditingController _razorpayKeyController;
   bool _initialized = false;
+
+  @override
+  void dispose() {
+    if (_initialized) {
+      _razorpayKeyController.dispose();
+    }
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -31,6 +40,8 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
             _lockoutHour = state.settings.lockoutHourIst;
             _lockoutMinute = state.settings.lockoutMinuteIst;
             _graceMins = state.settings.offlineGraceMinutes;
+            _razorpayKeyController =
+                TextEditingController(text: state.settings.razorpayKeyId);
             _initialized = true;
           }
 
@@ -132,6 +143,14 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
                         onChanged: (v) =>
                             setState(() => _graceMins = v.round()),
                       ),
+                      const Divider(),
+                      TextField(
+                        controller: _razorpayKeyController,
+                        decoration: const InputDecoration(
+                          labelText: 'Razorpay Key ID (e.g. rzp_test_...)',
+                          hintText: 'Enter Razorpay Key ID for checkout',
+                        ),
+                      ),
                       const SizedBox(height: 12),
                       ElevatedButton(
                         onPressed: () {
@@ -143,6 +162,8 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
                                     lockoutHourIst: _lockoutHour,
                                     lockoutMinuteIst: _lockoutMinute,
                                     offlineGraceMinutes: _graceMins,
+                                    razorpayKeyId:
+                                        _razorpayKeyController.text.trim(),
                                   ),
                                 ),
                               );
