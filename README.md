@@ -1,0 +1,3 @@
+# DairyDelight - Dairy Delivery App
+
+Initializing workspace...
