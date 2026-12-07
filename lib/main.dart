@@ -12,10 +12,14 @@ Future<void> main() async {
 
   DairyRepository repository;
   if (AppConfig.useFirebase && DefaultFirebaseOptions.isConfigured) {
-    await Firebase.initializeApp(
-      options: DefaultFirebaseOptions.currentPlatform,
-    );
-    repository = FirebaseDairyRepository();
+    try {
+      await Firebase.initializeApp(
+        options: DefaultFirebaseOptions.currentPlatform,
+      );
+      repository = FirebaseDairyRepository();
+    } catch (_) {
+      repository = LocalDairyRepository();
+    }
   } else {
     repository = LocalDairyRepository();
   }

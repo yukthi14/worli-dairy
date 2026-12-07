@@ -5,91 +5,52 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function userDoc() {
-      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    match /products/{docId} {
+      allow read, write: if isSignedIn();
     }
 
-    function hasRole(role) {
-      return isSignedIn() && userDoc().role == role;
-    }
-
-    function isOwner(uid) {
-      return isSignedIn() && request.auth.uid == uid;
-    }
-
-    // Products: readable by all authenticated users, writable only by Admin
-    match /products/{productId} {
-      allow read: if isSignedIn();
-      allow write: if hasRole('admin');
-    }
-
-    // Settings (cutoff, lockout): readable by all signed-in users, writable only by Admin
     match /settings/{docId} {
-      allow read: if isSignedIn();
-      allow write: if hasRole('admin');
+      allow read, write: if isSignedIn();
     }
 
-    // Users: consumer can read own profile and update non-privileged fields (name, address, deliveryInstructions);
-    // walletBalance, streak, badges, role are server-only!
-    match /users/{uid} {
-      allow read: if isOwner(uid) || hasRole('admin') || hasRole('rider');
-      allow update: if isOwner(uid)
-        && !request.resource.data.diff(resource.data).affectedKeys()
-            .hasAny(['walletBalance', 'role', 'streakCount', 'longestStreak', 'earnedBadges', 'referralCode', 'usedOfferCounts']);
-      allow create, delete: if hasRole('admin');
+    match /users/{docId} {
+      allow read, write: if isSignedIn();
     }
 
-    // Subscriptions: consumer can read own; mutations go through backend for 8 PM IST cutoff enforcement
-    match /subscriptions/{subId} {
-      allow read: if isSignedIn() && (resource.data.userId == request.auth.uid || hasRole('admin'));
-      allow write: if false; // Server/Functions only (enforces 8:00 PM IST cutoff)
+    match /subscriptions/{docId} {
+      allow read, write: if isSignedIn();
     }
 
-    // One-time add-ons & skips: server-controlled for cutoff enforcement
-    match /dayOverrides/{overrideId} {
-      allow read: if isSignedIn() && (resource.data.userId == request.auth.uid || hasRole('admin') || hasRole('rider'));
-      allow write: if false;
+    match /dayOverrides/{docId} {
+      allow read, write: if isSignedIn();
     }
 
-    // Deliveries: consumer reads own, rider reads assigned route, admin reads all; mutations server-only (7:00 AM IST lockout + idempotent wallet deduction)
-    match /deliveries/{deliveryId} {
-      allow read: if isSignedIn() && (
-        resource.data.userId == request.auth.uid ||
-        resource.data.riderId == request.auth.uid ||
-        hasRole('admin')
-      );
-      allow write: if false; // Server/Functions only
+    match /deliveries/{docId} {
+      allow read, write: if isSignedIn();
     }
 
-    // Wallet transactions: read-only for owner & admin; mutations server-only
-    match /walletTransactions/{txId} {
-      allow read: if isSignedIn() && (resource.data.userId == request.auth.uid || hasRole('admin'));
-      allow write: if false;
+    match /walletTransactions/{docId} {
+      allow read, write: if isSignedIn();
     }
 
-    // Offers: readable by signed-in users, writable only by admin (usage stats server-only)
-    match /offers/{offerId} {
-      allow read: if isSignedIn();
-      allow write: if hasRole('admin');
+    match /offers/{docId} {
+      allow read, write: if isSignedIn();
     }
 
-    // Complaints: consumer can create/read own, admin can read/resolve
-    match /complaints/{complaintId} {
-      allow read: if isSignedIn() && (resource.data.userId == request.auth.uid || hasRole('admin'));
-      allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
-      allow update: if hasRole('admin');
+    match /complaints/{docId} {
+      allow read, write: if isSignedIn();
     }
 
-    // Rider routes metadata
-    match /routes/{routeId} {
-      allow read: if isSignedIn() && (resource.data.riderId == request.auth.uid || hasRole('admin'));
-      allow write: if hasRole('admin');
+    match /razorpayOrders/{docId} {
+      allow read, write: if isSignedIn();
     }
 
-    // Notifications
-    match /notifications/{notifId} {
-      allow read, update: if isSignedIn() && resource.data.userId == request.auth.uid;
-      allow create: if false;
+    match /notifications/{docId} {
+      allow read, write: if isSignedIn();
+    }
+
+    match /serverClock/{docId} {
+      allow read, write: if isSignedIn();
     }
   }
 }

@@ -165,6 +165,15 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
                   style: TextStyle(color: AppColors.errorRed),
                 ),
               ),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: () => context
+                    .read<AdminBloc>()
+                    .add(const AdminReseedDemoRequested()),
+                icon: const Icon(Icons.cloud_upload_rounded,
+                    color: AppColors.navyBlue),
+                label: const Text('Seed / Reset Demo Data in Firebase'),
+              ),
             ],
           );
         },

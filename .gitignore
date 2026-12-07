@@ -44,11 +44,8 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 
-# Backend & Firebase
-backend/node_modules/
-backend/dist/
+# Firebase local cache
 .firebase/
 .env
-backend/.env
-serviceAccountKey.json
+
 

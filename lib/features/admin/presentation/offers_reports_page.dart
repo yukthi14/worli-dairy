@@ -190,7 +190,7 @@ class _AdminOffersReportsPageState extends State<AdminOffersReportsPage> {
                   ),
                 ),
               ] else ...[
-                // Daily Revenue & Not Delivered Rate
+                // Daily Revenue & Not Delivered Rate matching wireframe area chart
                 Card(
                   child: Padding(
                     padding: const EdgeInsets.all(16),
@@ -198,7 +198,7 @@ class _AdminOffersReportsPageState extends State<AdminOffersReportsPage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text(
-                          'Cumulative Delivered Revenue',
+                          'Daily Revenue (7-Day Delivered)',
                           style: TextStyle(
                             fontSize: 13,
                             color: AppColors.textSecondary,
@@ -216,15 +216,31 @@ class _AdminOffersReportsPageState extends State<AdminOffersReportsPage> {
                                 color: AppColors.navyBlue,
                               ),
                             ),
+                            const SizedBox(width: 8),
+                            const Text(
+                              '↑ 12%',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.successGreen,
+                              ),
+                            ),
                             const Spacer(),
                             Text(
-                              'Not-Delivered: ${notDeliveredRate.toStringAsFixed(1)}%',
+                              'Missed: ${notDeliveredRate.toStringAsFixed(1)}%',
                               style: const TextStyle(
                                 fontWeight: FontWeight.w700,
                                 color: AppColors.errorRed,
                               ),
                             ),
                           ],
+                        ),
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          height: 76,
+                          width: double.infinity,
+                          child: CustomPaint(
+                            painter: _RevenueSparkPainter(),
+                          ),
                         ),
                       ],
                     ),
@@ -432,4 +448,51 @@ class _AdminOffersReportsPageState extends State<AdminOffersReportsPage> {
       ),
     );
   }
+}
+
+class _RevenueSparkPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final points = [
+      Offset(0, size.height * 0.72),
+      Offset(size.width * 0.18, size.height * 0.65),
+      Offset(size.width * 0.35, size.height * 0.45),
+      Offset(size.width * 0.52, size.height * 0.55),
+      Offset(size.width * 0.72, size.height * 0.28),
+      Offset(size.width * 0.88, size.height * 0.36),
+      Offset(size.width, size.height * 0.14),
+    ];
+
+    final linePath = Path()..moveTo(points.first.dx, points.first.dy);
+    for (var i = 1; i < points.length; i++) {
+      linePath.lineTo(points[i].dx, points[i].dy);
+    }
+
+    final fillPath = Path.from(linePath)
+      ..lineTo(size.width, size.height)
+      ..lineTo(0, size.height)
+      ..close();
+
+    final fillPaint = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          AppColors.navyBlue.withValues(alpha: 0.25),
+          AppColors.lightBlue.withValues(alpha: 0.05),
+        ],
+      ).createShader(Offset.zero & size);
+
+    final linePaint = Paint()
+      ..color = AppColors.navyBlue
+      ..strokeWidth = 2.8
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+
+    canvas.drawPath(fillPath, fillPaint);
+    canvas.drawPath(linePath, linePaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

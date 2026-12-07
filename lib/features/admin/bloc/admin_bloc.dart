@@ -111,6 +111,10 @@ class AdminLockoutSweepTriggered extends AdminEvent {
   const AdminLockoutSweepTriggered();
 }
 
+class AdminReseedDemoRequested extends AdminEvent {
+  const AdminReseedDemoRequested();
+}
+
 class AdminClearFeedback extends AdminEvent {
   const AdminClearFeedback();
 }
@@ -213,6 +217,7 @@ class AdminBloc extends Bloc<AdminEvent, AdminState> {
     on<AdminComplaintResolved>(_onComplaintResolved);
     on<AdminSettingsUpdated>(_onSettingsUpdated);
     on<AdminLockoutSweepTriggered>(_onLockoutSweep);
+    on<AdminReseedDemoRequested>(_onReseedDemo);
     on<AdminClearFeedback>(_onClearFeedback);
   }
 
@@ -370,6 +375,16 @@ class AdminBloc extends Bloc<AdminEvent, AdminState> {
     emit(state.copyWith(
       feedbackMessage:
           '7:00 AM lockout sweep completed: $count open stops marked missed.',
+      isError: false,
+    ));
+  }
+
+  Future<void> _onReseedDemo(
+      AdminReseedDemoRequested event, Emitter<AdminState> emit) async {
+    await _repository.reseedDemoData();
+    emit(state.copyWith(
+      feedbackMessage:
+          'Firebase Firestore seeded with 6 products, 20 customers, 2 riders & 7 days history!',
       isError: false,
     ));
   }

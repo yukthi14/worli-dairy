@@ -2,13 +2,12 @@ import 'package:firebase_core/firebase_core.dart' show FirebaseOptions;
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, kIsWeb, TargetPlatform;
 
-/// Placeholder FirebaseOptions.
-/// Replace by running: `flutterfire configure --project=<your-firebase-project-id>`
-/// and passing `--dart-define=USE_FIREBASE=true`.
+/// FirebaseOptions configured for Firebase project `worli-dairy-670eb`
+/// (`com.dairydelight.worli_dairy`).
 class DefaultFirebaseOptions {
   static bool get isConfigured =>
-      android.apiKey != 'YOUR_FIREBASE_API_KEY' &&
-      web.apiKey != 'YOUR_FIREBASE_WEB_API_KEY';
+      android.projectId == 'worli-dairy-670eb' &&
+      android.apiKey.isNotEmpty;
 
   static FirebaseOptions get currentPlatform {
     if (kIsWeb) {
@@ -18,24 +17,24 @@ class DefaultFirebaseOptions {
       case TargetPlatform.android:
         return android;
       default:
-        return web;
+        return android;
     }
   }
 
-  static const FirebaseOptions web = FirebaseOptions(
-    apiKey: 'YOUR_FIREBASE_WEB_API_KEY',
-    appId: '1:000000000000:web:placeholder',
-    messagingSenderId: '000000000000',
-    projectId: 'your-firebase-project-id',
-    authDomain: 'your-firebase-project-id.firebaseapp.com',
-    storageBucket: 'your-firebase-project-id.firebasestorage.app',
+  static const FirebaseOptions android = FirebaseOptions(
+    apiKey: 'AIzaSyBIgfermJGE0e4SjsvulK9qu-M7t7TbKVM',
+    appId: '1:91106487682:android:3e3f0b0a9d53eefe87739b',
+    messagingSenderId: '91106487682',
+    projectId: 'worli-dairy-670eb',
+    storageBucket: 'worli-dairy-670eb.firebasestorage.app',
   );
 
-  static const FirebaseOptions android = FirebaseOptions(
-    apiKey: 'YOUR_FIREBASE_API_KEY',
-    appId: '1:000000000000:android:placeholder',
-    messagingSenderId: '000000000000',
-    projectId: 'your-firebase-project-id',
-    storageBucket: 'your-firebase-project-id.firebasestorage.app',
+  static const FirebaseOptions web = FirebaseOptions(
+    apiKey: 'AIzaSyBIgfermJGE0e4SjsvulK9qu-M7t7TbKVM',
+    appId: '1:91106487682:android:3e3f0b0a9d53eefe87739b',
+    messagingSenderId: '91106487682',
+    projectId: 'worli-dairy-670eb',
+    authDomain: 'worli-dairy-670eb.firebaseapp.com',
+    storageBucket: 'worli-dairy-670eb.firebasestorage.app',
   );
 }

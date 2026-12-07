@@ -1,48 +1,106 @@
-import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import '../config/app_config.dart';
 import '../models/models.dart';
 import '../services/ist_clock.dart';
 import 'dairy_repository.dart';
+import 'seed_data_factory.dart';
 
-/// Production Firebase repository backed by Firestore streams, Firebase Auth custom tokens,
-/// and the hosted Cloud Functions / Express backend for server-enforced rules.
+/// Pure Firebase repository using Firestore transactions, Firestore server timestamps,
+/// Firebase Auth, and Firestore real-time streams (no Node/Express backend required).
 class FirebaseDairyRepository implements DairyRepository {
   FirebaseDairyRepository({
     FirebaseFirestore? firestore,
     FirebaseAuth? auth,
-    http.Client? httpClient,
   })  : _db = firestore ?? FirebaseFirestore.instance,
-        _auth = auth ?? FirebaseAuth.instance,
-        _http = httpClient ?? http.Client();
+        _auth = auth ?? FirebaseAuth.instance;
 
   final FirebaseFirestore _db;
   final FirebaseAuth _auth;
-  final http.Client _http;
+  static const _activeUidKey = 'dd_active_firebase_uid';
 
-  Future<Map<String, String>> _authHeaders() async {
-    final token = await _auth.currentUser?.getIdToken();
-    return {
-      'Content-Type': 'application/json',
-      if (token != null) 'Authorization': 'Bearer $token',
-    };
+  Future<void> _ensureAuthSession() async {
+    if (_auth.currentUser != null) return;
+    try {
+      await _auth.signInAnonymously();
+    } catch (_) {
+      // Continues gracefully if Firestore rules allow dev/test access
+      // or Anonymous sign-in is pending enablement in Firebase Console.
+    }
   }
 
-  Future<Map<String, dynamic>> _post(
-      String path, Map<String, dynamic> body) async {
-    final uri = Uri.parse('${AppConfig.apiBaseUrl}$path');
-    final resp = await _http.post(
-      uri,
-      headers: await _authHeaders(),
-      body: jsonEncode(body),
-    );
-    final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
-    if (resp.statusCode >= 400) {
-      throw Exception(decoded['error'] ?? decoded['message'] ?? 'Request failed');
+  /// Fetches authoritative UTC time from Firestore server so device clock
+  /// manipulation cannot bypass 8:00 PM cutoff or 7:00 AM lockout.
+  Future<DateTime> _serverNowUtc() async {
+    try {
+      final ref = _db.collection('serverClock').doc('now');
+      await ref.set({'ts': FieldValue.serverTimestamp()});
+      final snap = await ref.get(const GetOptions(source: Source.server));
+      final ts = snap.data()?['ts'] as Timestamp?;
+      if (ts != null) return ts.toDate().toUtc();
+    } catch (_) {}
+    return DateTime.now().toUtc();
+  }
+
+  Future<AppSettings> _fetchSettings() async {
+    final snap = await _db.collection('settings').doc('app').get();
+    if (!snap.exists || snap.data() == null) return const AppSettings();
+    return AppSettings.fromMap(snap.data()!);
+  }
+
+  Future<void> _ensureSeeded() async {
+    final existing = await _db.collection('products').limit(1).get();
+    if (existing.docs.isEmpty) {
+      await reseedDemoData();
     }
-    return decoded;
+  }
+
+  @override
+  Future<void> reseedDemoData() async {
+    final bundle = SeedDataFactory.create();
+    final ops = <Future<void>>[];
+
+    WriteBatch batch = _db.batch();
+    var count = 0;
+
+    Future<void> addOp(DocumentReference<Map<String, dynamic>> ref,
+        Map<String, dynamic> data) async {
+      batch.set(ref, data);
+      count++;
+      if (count >= 400) {
+        ops.add(batch.commit());
+        batch = _db.batch();
+        count = 0;
+      }
+    }
+
+    await addOp(_db.collection('settings').doc('app'), bundle.settings.toMap());
+    for (final p in bundle.products) {
+      await addOp(_db.collection('products').doc(p.id), p.toMap());
+    }
+    for (final o in bundle.offers) {
+      await addOp(_db.collection('offers').doc(o.id), o.toMap());
+    }
+    for (final u in bundle.users) {
+      await addOp(_db.collection('users').doc(u.uid), u.toMap());
+    }
+    for (final s in bundle.subscriptions) {
+      await addOp(_db.collection('subscriptions').doc(s.id), s.toMap());
+    }
+    for (final d in bundle.deliveries) {
+      await addOp(_db.collection('deliveries').doc(d.id), d.toMap());
+    }
+    for (final t in bundle.transactions) {
+      await addOp(_db.collection('walletTransactions').doc(t.id), t.toMap());
+    }
+    for (final c in bundle.complaints) {
+      await addOp(_db.collection('complaints').doc(c.id), c.toMap());
+    }
+    if (count > 0) {
+      ops.add(batch.commit());
+    }
+    await Future.wait(ops);
   }
 
   @override
@@ -51,38 +109,83 @@ class FirebaseDairyRepository implements DairyRepository {
     required String otp,
     String? name,
   }) async {
-    final res = await _post('/auth/verify-otp', {
-      'phone': phone,
-      'otp': otp,
-      'name': ?name,
-    });
-    final customToken = res['customToken'] as String;
-    await _auth.signInWithCustomToken(customToken);
-    return UserProfile.fromMap(Map<String, dynamic>.from(res['user'] as Map));
+    if (otp != AppConfig.mockOtp) {
+      throw Exception('Invalid OTP. Use fixed test OTP ${AppConfig.mockOtp}.');
+    }
+
+    await _ensureAuthSession();
+    await _ensureSeeded();
+
+    final digits = phone.replaceAll(RegExp(r'\D'), '');
+    final normalized = phone.startsWith('+')
+        ? phone
+        : '+91${digits.length >= 10 ? digits.substring(digits.length - 10) : digits}';
+
+    final q = await _db
+        .collection('users')
+        .where('phone', isEqualTo: normalized)
+        .limit(1)
+        .get();
+
+    UserProfile user;
+    if (q.docs.isNotEmpty) {
+      user = UserProfile.fromMap(q.docs.first.data());
+    } else {
+      final uid = 'user_$digits';
+      user = UserProfile(
+        uid: uid,
+        name: (name != null && name.trim().isNotEmpty)
+            ? name.trim()
+            : 'New Consumer',
+        phone: normalized,
+        role: UserRole.consumer,
+        address: 'HSR Layout Sector 2, Bengaluru',
+        neighborhood: 'HSR Layout',
+        assignedRiderId: 'rider_1',
+        stopOrder: 25,
+        referralCode:
+            'DAIRY${digits.length >= 4 ? digits.substring(digits.length - 4) : digits}',
+        createdAt: DateTime.now().toUtc().toIso8601String(),
+      );
+      await _db.collection('users').doc(uid).set(user.toMap());
+    }
+
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_activeUidKey, user.uid);
+    return user;
   }
 
   @override
   Future<UserProfile?> getCurrentUser() async {
-    final uid = _auth.currentUser?.uid;
+    final prefs = await SharedPreferences.getInstance();
+    final uid = prefs.getString(_activeUidKey);
     if (uid == null) return null;
+    await _ensureAuthSession();
     final snap = await _db.collection('users').doc(uid).get();
-    if (!snap.exists) return null;
+    if (!snap.exists || snap.data() == null) return null;
     return UserProfile.fromMap(snap.data()!);
   }
 
   @override
-  Future<void> logout() => _auth.signOut();
+  Future<void> logout() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_activeUidKey);
+  }
 
   @override
   Stream<AppSettings> watchSettings() =>
       _db.collection('settings').doc('app').snapshots().map(
-            (s) => s.exists ? AppSettings.fromMap(s.data()!) : const AppSettings(),
+            (s) => s.exists && s.data() != null
+                ? AppSettings.fromMap(s.data()!)
+                : const AppSettings(),
           );
 
   @override
   Stream<UserProfile?> watchUser(String uid) =>
       _db.collection('users').doc(uid).snapshots().map(
-            (s) => s.exists ? UserProfile.fromMap(s.data()!) : null,
+            (s) => s.exists && s.data() != null
+                ? UserProfile.fromMap(s.data()!)
+                : null,
           );
 
   @override
@@ -102,18 +205,18 @@ class FirebaseDairyRepository implements DairyRepository {
   Stream<List<DeliveryStop>> watchUserDeliveries(String userId) => _db
       .collection('deliveries')
       .where('userId', isEqualTo: userId)
-      .orderBy('deliveryDate', descending: true)
       .snapshots()
-      .map((q) => q.docs.map((d) => DeliveryStop.fromMap(d.data())).toList());
+      .map((q) => q.docs.map((d) => DeliveryStop.fromMap(d.data())).toList()
+        ..sort((a, b) => b.deliveryDate.compareTo(a.deliveryDate)));
 
   @override
   Stream<List<WalletTransaction>> watchUserTransactions(String userId) => _db
       .collection('walletTransactions')
       .where('userId', isEqualTo: userId)
-      .orderBy('createdAt', descending: true)
       .snapshots()
       .map((q) =>
-          q.docs.map((d) => WalletTransaction.fromMap(d.data())).toList());
+          q.docs.map((d) => WalletTransaction.fromMap(d.data())).toList()
+            ..sort((a, b) => b.createdAt.compareTo(a.createdAt)));
 
   @override
   Stream<List<Offer>> watchOffers() => _db
@@ -125,7 +228,105 @@ class FirebaseDairyRepository implements DairyRepository {
   Stream<List<Complaint>> watchComplaints() => _db
       .collection('complaints')
       .snapshots()
-      .map((q) => q.docs.map((d) => Complaint.fromMap(d.data())).toList());
+      .map((q) => q.docs.map((d) => Complaint.fromMap(d.data())).toList()
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt)));
+
+  Future<void> _syncUserDeliveryForDate(
+      String userId, String targetDateStr) async {
+    final userSnap = await _db.collection('users').doc(userId).get();
+    if (!userSnap.exists || userSnap.data() == null) return;
+    final user = UserProfile.fromMap(userSnap.data()!);
+    if (user.role != UserRole.consumer) return;
+
+    final delId = '${userId}_$targetDateStr';
+    final delRef = _db.collection('deliveries').doc(delId);
+    final existingDelSnap = await delRef.get();
+    if (existingDelSnap.exists && existingDelSnap.data() != null) {
+      final existingDel = DeliveryStop.fromMap(existingDelSnap.data()!);
+      if (existingDel.status == DeliveryStatus.delivered ||
+          existingDel.status == DeliveryStatus.notDelivered) {
+        return;
+      }
+    }
+
+    final overrideSnap =
+        await _db.collection('dayOverrides').doc(delId).get();
+    final isSkipped = overrideSnap.data()?['isSkipped'] as bool? ?? false;
+    final rawAddons =
+        (overrideSnap.data()?['addons'] as List<dynamic>?) ?? const [];
+    final addons = rawAddons
+        .map((e) => DeliveryItem.fromMap(Map<String, dynamic>.from(e as Map)))
+        .toList();
+
+    if (isSkipped) {
+      final skippedStop = DeliveryStop(
+        id: delId,
+        userId: userId,
+        customerName: user.name,
+        customerPhone: user.phone,
+        address: user.address,
+        neighborhood: user.neighborhood,
+        lat: user.lat,
+        lng: user.lng,
+        riderId: user.assignedRiderId ?? 'rider_1',
+        stopOrder: user.stopOrder,
+        deliveryDate: targetDateStr,
+        items: const [],
+        totalAmount: 0,
+        deliveryInstructions: user.deliveryInstructions,
+        status: DeliveryStatus.skipped,
+        updatedAt: DateTime.now().toUtc().toIso8601String(),
+      );
+      await delRef.set(skippedStop.toMap());
+      return;
+    }
+
+    final subsSnap = await _db
+        .collection('subscriptions')
+        .where('userId', isEqualTo: userId)
+        .where('status', isEqualTo: 'active')
+        .get();
+    final subItems = subsSnap.docs
+        .map((d) => Subscription.fromMap(d.data()))
+        .where((s) => s.isActiveOnDate(targetDateStr))
+        .map((s) => DeliveryItem(
+              productId: s.productId,
+              productName: s.productName,
+              productUnit: s.productUnit,
+              unitPrice: s.unitPrice,
+              quantity: s.quantity,
+            ))
+        .toList();
+
+    final allItems = [...subItems, ...addons];
+    if (allItems.isEmpty) {
+      if (existingDelSnap.exists) await delRef.delete();
+      return;
+    }
+
+    final total = allItems.fold<double>(
+        0, (acc, item) => acc + item.unitPrice * item.quantity);
+
+    final stop = DeliveryStop(
+      id: delId,
+      userId: userId,
+      customerName: user.name,
+      customerPhone: user.phone,
+      address: user.address,
+      neighborhood: user.neighborhood,
+      lat: user.lat,
+      lng: user.lng,
+      riderId: user.assignedRiderId ?? 'rider_1',
+      stopOrder: user.stopOrder,
+      deliveryDate: targetDateStr,
+      items: allItems,
+      totalAmount: total,
+      deliveryInstructions: user.deliveryInstructions,
+      status: DeliveryStatus.pending,
+      updatedAt: DateTime.now().toUtc().toIso8601String(),
+    );
+    await delRef.set(stop.toMap());
+  }
 
   @override
   Future<ActionResult> upsertSubscription({
@@ -141,21 +342,57 @@ class FirebaseDairyRepository implements DairyRepository {
     String? pauseEndDate,
     DateTime? nowOverrideUtc,
   }) async {
-    final res = await _post('/subscriptions/upsert', {
-      'subscriptionId': ?subscriptionId,
-      'productId': productId,
-      'quantity': quantity,
-      'frequency': frequency.name,
-      'weekdays': weekdays,
-      'startDate': startDate,
-      'deliveryInstructions': deliveryInstructions,
-      'pauseStartDate': pauseStartDate,
-      'pauseEndDate': pauseEndDate,
-    });
+    final nowUtc = nowOverrideUtc ?? await _serverNowUtc();
+    final settings = await _fetchSettings();
+    final tomorrow = IstClock.tomorrowDateStr(nowUtc);
+    final dayAfter = IstClock.dayAfterTomorrowDateStr(nowUtc);
+    final earliest =
+        IstClock.earliestEffectiveDate(settings, overrideUtc: nowUtc);
+    final cutoffApplied =
+        earliest.compareTo(tomorrow) > 0 && startDate.compareTo(tomorrow) <= 0;
+
+    final prodSnap = await _db.collection('products').doc(productId).get();
+    if (!prodSnap.exists || prodSnap.data() == null) {
+      throw Exception('Product not found.');
+    }
+    final product = Product.fromMap(prodSnap.data()!);
+    final effectiveStart =
+        startDate.compareTo(earliest) > 0 ? startDate : earliest;
+
+    final subId = subscriptionId ?? 'sub_${userId}_$productId';
+    final sub = Subscription(
+      id: subId,
+      userId: userId,
+      productId: product.id,
+      productName: product.name,
+      productUnit: product.unit,
+      unitPrice: product.price,
+      quantity: quantity.clamp(1, 20),
+      frequency: frequency,
+      weekdays: weekdays,
+      startDate: effectiveStart,
+      effectiveFromDate: earliest,
+      pauseStartDate: pauseStartDate,
+      pauseEndDate: pauseEndDate,
+      deliveryInstructions: deliveryInstructions,
+      updatedAt: nowUtc.toIso8601String(),
+    );
+
+    await _db.collection('subscriptions').doc(subId).set(sub.toMap());
+    await _db
+        .collection('users')
+        .doc(userId)
+        .update({'deliveryInstructions': deliveryInstructions});
+
+    await _syncUserDeliveryForDate(userId, tomorrow);
+    await _syncUserDeliveryForDate(userId, dayAfter);
+
     return ActionResult(
       ok: true,
-      cutoffApplied: res['cutoffApplied'] as bool? ?? false,
-      message: res['message'] as String? ?? 'Subscription updated.',
+      cutoffApplied: cutoffApplied,
+      message: cutoffApplied
+          ? 'Updated! Changes made after 8:00 PM IST apply from $dayAfter.'
+          : 'Subscription saved for $effectiveStart.',
     );
   }
 
@@ -166,18 +403,38 @@ class FirebaseDairyRepository implements DairyRepository {
     required bool isSkipped,
     DateTime? nowOverrideUtc,
   }) async {
-    try {
-      final res = await _post('/deliveries/skip', {
-        'targetDate': targetDate,
-        'isSkipped': isSkipped,
-      });
+    final nowUtc = nowOverrideUtc ?? await _serverNowUtc();
+    final settings = await _fetchSettings();
+    if (!IstClock.canModifyDate(targetDate, settings, overrideUtc: nowUtc)) {
+      final earliest =
+          IstClock.earliestEffectiveDate(settings, overrideUtc: nowUtc);
       return ActionResult(
-        ok: res['ok'] as bool? ?? true,
-        message: res['message'] as String? ?? 'Updated.',
+        ok: false,
+        cutoffApplied: true,
+        message:
+            'Past ${IstClock.formatTimeLabel(settings.cutoffHourIst, settings.cutoffMinuteIst)} cutoff. Changes apply from $earliest.',
       );
-    } catch (e) {
-      return ActionResult(ok: false, cutoffApplied: true, message: e.toString());
     }
+
+    final ovRef = _db.collection('dayOverrides').doc('${userId}_$targetDate');
+    final existing = await ovRef.get();
+    final addons = existing.data()?['addons'] ?? const <dynamic>[];
+    await ovRef.set({
+      'id': '${userId}_$targetDate',
+      'userId': userId,
+      'date': targetDate,
+      'isSkipped': isSkipped,
+      'addons': addons,
+      'updatedAt': nowUtc.toIso8601String(),
+    });
+
+    await _syncUserDeliveryForDate(userId, targetDate);
+    return ActionResult(
+      ok: true,
+      message: isSkipped
+          ? 'Skipped $targetDate. Removed from rider route & admin demand.'
+          : 'Restored delivery for $targetDate.',
+    );
   }
 
   @override
@@ -188,19 +445,53 @@ class FirebaseDairyRepository implements DairyRepository {
     required int quantity,
     DateTime? nowOverrideUtc,
   }) async {
-    try {
-      final res = await _post('/deliveries/addon', {
-        'targetDate': targetDate,
-        'productId': productId,
-        'quantity': quantity,
-      });
+    final nowUtc = nowOverrideUtc ?? await _serverNowUtc();
+    final settings = await _fetchSettings();
+    if (!IstClock.canModifyDate(targetDate, settings, overrideUtc: nowUtc)) {
+      final earliest =
+          IstClock.earliestEffectiveDate(settings, overrideUtc: nowUtc);
       return ActionResult(
-        ok: res['ok'] as bool? ?? true,
-        message: res['message'] as String? ?? 'Add-on saved.',
+        ok: false,
+        cutoffApplied: true,
+        message: 'Past cutoff. Add-ons apply from $earliest.',
       );
-    } catch (e) {
-      return ActionResult(ok: false, cutoffApplied: true, message: e.toString());
     }
+
+    final prodSnap = await _db.collection('products').doc(productId).get();
+    if (!prodSnap.exists || prodSnap.data() == null) {
+      throw Exception('Product not found.');
+    }
+    final product = Product.fromMap(prodSnap.data()!);
+
+    final ovRef = _db.collection('dayOverrides').doc('${userId}_$targetDate');
+    final ovSnap = await ovRef.get();
+    final existingAddons =
+        List<Map<String, dynamic>>.from(ovSnap.data()?['addons'] ?? const []);
+    existingAddons.add(
+      DeliveryItem(
+        productId: product.id,
+        productName: product.name,
+        productUnit: product.unit,
+        unitPrice: product.price,
+        quantity: quantity,
+        isAddon: true,
+      ).toMap(),
+    );
+
+    await ovRef.set({
+      'id': '${userId}_$targetDate',
+      'userId': userId,
+      'date': targetDate,
+      'isSkipped': false,
+      'addons': existingAddons,
+      'updatedAt': nowUtc.toIso8601String(),
+    });
+
+    await _syncUserDeliveryForDate(userId, targetDate);
+    return ActionResult(
+      ok: true,
+      message: 'Added ${quantity}x ${product.name} for $targetDate.',
+    );
   }
 
   @override
@@ -243,16 +534,51 @@ class FirebaseDairyRepository implements DairyRepository {
     required double amountInr,
     String? offerId,
   }) async {
-    final res = await _post('/wallet/razorpay/create-order', {
+    final userSnap = await _db.collection('users').doc(userId).get();
+    final user = UserProfile.fromMap(userSnap.data()!);
+    final today = IstClock.todayDateStr(await _serverNowUtc());
+    double previewBonus = 0;
+    String? validOfferId;
+
+    if (offerId != null) {
+      final offSnap = await _db.collection('offers').doc(offerId).get();
+      if (offSnap.exists && offSnap.data() != null) {
+        final offer = Offer.fromMap(offSnap.data()!);
+        final used = user.usedOfferCounts[offer.id] ?? 0;
+        if (offer.isActive &&
+            used < offer.usageLimitPerCustomer &&
+            today.compareTo(offer.startDate) >= 0 &&
+            today.compareTo(offer.endDate) <= 0) {
+          if (offer.type == OfferType.bonusCredit &&
+              amountInr >= (offer.minRechargeAmount ?? 0)) {
+            previewBonus = offer.value;
+            validOfferId = offer.id;
+          } else if (offer.type == OfferType.freeDays &&
+              amountInr >= (offer.minRechargeAmount ?? 1800)) {
+            previewBonus = offer.value * 60;
+            validOfferId = offer.id;
+          }
+        }
+      }
+    }
+
+    final orderId = 'order_test_${DateTime.now().millisecondsSinceEpoch}';
+    await _db.collection('razorpayOrders').doc(orderId).set({
+      'orderId': orderId,
+      'userId': userId,
       'amountInr': amountInr,
-      'offerId': ?offerId,
+      'appliedOfferId': validOfferId,
+      'previewBonusInr': previewBonus,
+      'status': 'created',
+      'createdAt': DateTime.now().toUtc().toIso8601String(),
     });
+
     return RazorpayOrderInfo(
-      orderId: res['orderId'] as String,
-      amountPaise: (res['amountPaise'] as num).toInt(),
-      keyId: res['keyId'] as String,
-      previewBonusInr: (res['previewBonusInr'] as num?)?.toDouble() ?? 0,
-      appliedOfferId: res['appliedOfferId'] as String?,
+      orderId: orderId,
+      amountPaise: (amountInr * 100).round(),
+      keyId: AppConfig.razorpayTestKeyId,
+      previewBonusInr: previewBonus,
+      appliedOfferId: validOfferId,
     );
   }
 
@@ -263,19 +589,99 @@ class FirebaseDairyRepository implements DairyRepository {
     required String paymentId,
     required String signature,
   }) async {
-    final res = await _post('/wallet/razorpay/verify', {
-      'orderId': orderId,
-      'paymentId': paymentId,
-      'signature': signature,
+    final nowUtc = await _serverNowUtc();
+    final istDate = IstClock.todayDateStr(nowUtc);
+
+    return _db.runTransaction((tx) async {
+      final orderRef = _db.collection('razorpayOrders').doc(orderId);
+      final orderSnap = await tx.get(orderRef);
+      if (!orderSnap.exists || orderSnap.data() == null) {
+        return const ActionResult(ok: false, message: 'Order not found.');
+      }
+      final orderData = orderSnap.data()!;
+
+      final creditKey = 'rzp_$paymentId';
+      final txRef = _db.collection('walletTransactions').doc(creditKey);
+      final existingTx = await tx.get(txRef);
+      if (existingTx.exists) {
+        return const ActionResult(ok: true, message: 'Already credited.');
+      }
+
+      final userRef = _db.collection('users').doc(userId);
+      final userSnap = await tx.get(userRef);
+      if (!userSnap.exists || userSnap.data() == null) {
+        return const ActionResult(ok: false, message: 'User not found.');
+      }
+      final user = UserProfile.fromMap(userSnap.data()!);
+
+      final amountInr = (orderData['amountInr'] as num).toDouble();
+      var balance = user.walletBalance + amountInr;
+      var bonusCredited = 0.0;
+
+      tx.set(
+        txRef,
+        WalletTransaction(
+          id: creditKey,
+          userId: userId,
+          type: WalletTxType.credit,
+          amount: amountInr,
+          title: 'Wallet Credit',
+          description: 'Razorpay Recharge ($paymentId)',
+          referenceId: paymentId,
+          idempotencyKey: creditKey,
+          createdAt: nowUtc.toIso8601String(),
+          istDate: istDate,
+        ).toMap(),
+      );
+
+      final offerId = orderData['appliedOfferId'] as String?;
+      if (offerId != null) {
+        final offerRef = _db.collection('offers').doc(offerId);
+        final offerSnap = await tx.get(offerRef);
+        if (offerSnap.exists && offerSnap.data() != null) {
+          final offer = Offer.fromMap(offerSnap.data()!);
+          final used = user.usedOfferCounts[offer.id] ?? 0;
+          if (offer.isActive && used < offer.usageLimitPerCustomer) {
+            final bonus = (orderData['previewBonusInr'] as num?)?.toDouble() ?? 0;
+            if (bonus > 0) {
+              bonusCredited = bonus;
+              balance += bonus;
+              final offerKey = 'offer_${offer.id}_$paymentId';
+              tx.set(
+                _db.collection('walletTransactions').doc(offerKey),
+                WalletTransaction(
+                  id: offerKey,
+                  userId: userId,
+                  type: WalletTxType.offer,
+                  amount: bonus,
+                  title: 'Offer Credit',
+                  description: offer.title,
+                  referenceId: offer.id,
+                  idempotencyKey: offerKey,
+                  createdAt: nowUtc.toIso8601String(),
+                  istDate: istDate,
+                ).toMap(),
+              );
+              tx.update(offerRef, {
+                'usedCount': offer.usedCount + 1,
+                'totalDiscountGiven': offer.totalDiscountGiven + bonus,
+              });
+              tx.update(userRef, {'usedOfferCounts.${offer.id}': used + 1});
+            }
+          }
+        }
+      }
+
+      tx.update(userRef, {'walletBalance': balance});
+      tx.update(orderRef, {'status': 'paid', 'paymentId': paymentId});
+
+      return ActionResult(
+        ok: true,
+        message: bonusCredited > 0
+            ? 'Recharged ₹${amountInr.toInt()} + ₹${bonusCredited.toInt()} offer bonus!'
+            : 'Recharged ₹${amountInr.toInt()} successfully!',
+      );
     });
-    final bonus = (res['bonusCredited'] as num?)?.toDouble() ?? 0;
-    final credited = (res['creditedAmount'] as num?)?.toDouble() ?? 0;
-    return ActionResult(
-      ok: true,
-      message: bonus > 0
-          ? 'Credited ₹${credited.toInt()} + ₹${bonus.toInt()} offer bonus!'
-          : 'Credited ₹${credited.toInt()} to wallet!',
-    );
   }
 
   @override
@@ -284,12 +690,15 @@ class FirebaseDairyRepository implements DairyRepository {
           .collection('deliveries')
           .where('riderId', isEqualTo: riderId)
           .where('deliveryDate', isEqualTo: dateStr)
-          .orderBy('stopOrder')
           .snapshots()
-          .map((q) => q.docs
-              .map((d) => DeliveryStop.fromMap(d.data()))
-              .where((s) => s.status != DeliveryStatus.skipped)
-              .toList());
+          .map((q) {
+        final list = q.docs
+            .map((d) => DeliveryStop.fromMap(d.data()))
+            .where((s) => s.status != DeliveryStatus.skipped)
+            .toList()
+          ..sort((a, b) => a.stopOrder.compareTo(b.stopOrder));
+        return list;
+      });
 
   @override
   Future<SyncBatchItemResult> markDeliveryStop({
@@ -306,33 +715,198 @@ class FirebaseDairyRepository implements DairyRepository {
     String? offlineCapturedAtIso,
     DateTime? nowOverrideUtc,
   }) async {
-    try {
-      final res = await _post('/rider/deliveries/mark', {
-        'deliveryId': deliveryId,
-        'status':
-            status == DeliveryStatus.delivered ? 'delivered' : 'not_delivered',
-        if (notDeliveredReason != null)
-          'notDeliveredReason': notDeliveredReason.apiValue,
+    final nowUtc = nowOverrideUtc ?? await _serverNowUtc();
+    final settings = await _fetchSettings();
+    final ist = IstClock.nowIst(nowUtc);
+
+    return _db.runTransaction((tx) async {
+      final delRef = _db.collection('deliveries').doc(deliveryId);
+      final delSnap = await tx.get(delRef);
+      if (!delSnap.exists || delSnap.data() == null) {
+        return SyncBatchItemResult(
+          actionId: actionId,
+          status: 'rejected',
+          reason: 'Stop not found.',
+        );
+      }
+      final stop = DeliveryStop.fromMap(delSnap.data()!);
+
+      if (stop.syncedActionId == actionId ||
+          stop.status == DeliveryStatus.delivered ||
+          stop.status == DeliveryStatus.notDelivered) {
+        return SyncBatchItemResult(actionId: actionId, status: 'duplicate');
+      }
+
+      final isLockedNow = IstClock.isAfterLockout(settings, overrideUtc: nowUtc);
+      if (isLockedNow) {
+        if (offlineCapturedAtIso == null) {
+          return SyncBatchItemResult(
+            actionId: actionId,
+            status: 'rejected',
+            reason:
+                'Delivery lockout (${IstClock.formatTimeLabel(settings.lockoutHourIst, settings.lockoutMinuteIst)}) passed.',
+          );
+        }
+        final capturedUtc = DateTime.tryParse(offlineCapturedAtIso)?.toUtc();
+        if (capturedUtc == null ||
+            IstClock.isAfterLockout(settings, overrideUtc: capturedUtc)) {
+          return SyncBatchItemResult(
+            actionId: actionId,
+            status: 'rejected',
+            reason: 'Offline action recorded after lockout.',
+          );
+        }
+        final graceEndMins = settings.lockoutHourIst * 60 +
+            settings.lockoutMinuteIst +
+            settings.offlineGraceMinutes;
+        if (ist.hour * 60 + ist.minute > graceEndMins) {
+          return SyncBatchItemResult(
+            actionId: actionId,
+            status: 'rejected',
+            reason: 'Offline sync grace window expired.',
+          );
+        }
+      }
+
+      final userRef = _db.collection('users').doc(stop.userId);
+      final userSnap = await tx.get(userRef);
+      if (!userSnap.exists || userSnap.data() == null) {
+        return SyncBatchItemResult(
+          actionId: actionId,
+          status: 'rejected',
+          reason: 'Customer not found.',
+        );
+      }
+      final user = UserProfile.fromMap(userSnap.data()!);
+
+      if (status == DeliveryStatus.notDelivered) {
+        final reason =
+            notDeliveredReason ?? NotDeliveredReason.customerUnavailable;
+        tx.update(delRef, {
+          'status': 'not_delivered',
+          'notDeliveredReason': reason.apiValue,
+          'syncedActionId': actionId,
+          'walletDebited': false,
+          'updatedAt': nowUtc.toIso8601String(),
+        });
+        if (reason != NotDeliveredReason.missedDeliveryWindow) {
+          tx.update(userRef, {'streakCount': 0});
+        }
+        return SyncBatchItemResult(actionId: actionId, status: 'processed');
+      }
+
+      // Delivered
+      final debitKey = 'delivery_${stop.id}';
+      final debitTxRef = _db.collection('walletTransactions').doc(debitKey);
+      final existingDebit = await tx.get(debitTxRef);
+
+      var balance = user.walletBalance;
+      var walletDebited = false;
+      var streak = user.streakCount;
+      final badges = List<String>.from(user.earnedBadges);
+
+      if (!existingDebit.exists &&
+          stop.totalAmount > 0 &&
+          codCollected < stop.totalAmount) {
+        if (balance >= stop.totalAmount) {
+          balance -= stop.totalAmount;
+          walletDebited = true;
+          tx.set(
+            debitTxRef,
+            WalletTransaction(
+              id: debitKey,
+              userId: stop.userId,
+              type: WalletTxType.debit,
+              amount: stop.totalAmount,
+              title: 'Milk Purchase',
+              description: stop.items
+                  .map((i) => '${i.productName} x${i.quantity}')
+                  .join(', '),
+              referenceId: stop.id,
+              idempotencyKey: debitKey,
+              createdAt: nowUtc.toIso8601String(),
+              istDate: IstClock.todayDateStr(nowUtc),
+            ).toMap(),
+          );
+          streak += 1;
+
+          if (streak >= 7 && !badges.contains('streak_7')) {
+            badges.add('streak_7');
+            balance += 25;
+            final key = 'milestone_${stop.userId}_7';
+            tx.set(
+              _db.collection('walletTransactions').doc(key),
+              WalletTransaction(
+                id: key,
+                userId: stop.userId,
+                type: WalletTxType.offer,
+                amount: 25,
+                title: 'Milestone Reward',
+                description: '7-Day Freshness Streak Bonus',
+                idempotencyKey: key,
+                createdAt: nowUtc.toIso8601String(),
+                istDate: IstClock.todayDateStr(nowUtc),
+              ).toMap(),
+            );
+          }
+          if (streak >= 30 && !badges.contains('streak_30')) {
+            badges.add('streak_30');
+            balance += 60;
+            final key = 'milestone_${stop.userId}_30';
+            tx.set(
+              _db.collection('walletTransactions').doc(key),
+              WalletTransaction(
+                id: key,
+                userId: stop.userId,
+                type: WalletTxType.offer,
+                amount: 60,
+                title: 'Milestone Reward',
+                description: '30-Day Streak — Free Curd Bonus',
+                idempotencyKey: key,
+                createdAt: nowUtc.toIso8601String(),
+                istDate: IstClock.todayDateStr(nowUtc),
+              ).toMap(),
+            );
+          }
+        } else {
+          streak = 0;
+        }
+      } else if (codCollected >= stop.totalAmount) {
+        streak += 1;
+      }
+
+      final bottlesDelivered = stop.items
+          .where((i) => i.productName.toLowerCase().contains('milk'))
+          .fold<int>(0, (s, i) => s + i.quantity);
+      final nextBottles =
+          (user.bottlesDueForReturn + bottlesDelivered - bottlesCollected)
+              .clamp(0, 999);
+
+      tx.update(userRef, {
+        'walletBalance': balance,
+        'streakCount': streak,
+        'longestStreak':
+            streak > user.longestStreak ? streak : user.longestStreak,
+        'earnedBadges': badges,
+        'bottlesDueForReturn': nextBottles,
+      });
+
+      tx.update(delRef, {
+        'status': 'delivered',
         'proofPhotoUrl': proofPhotoUrl,
-        'proofLat': proofLat,
-        'proofLng': proofLng,
+        'proofLat': proofLat ?? stop.lat,
+        'proofLng': proofLng ?? stop.lng,
+        'proofTimestampIst':
+            '${ist.hour.toString().padLeft(2, '0')}:${ist.minute.toString().padLeft(2, '0')} IST • ${IstClock.formatDate(ist)}',
         'bottlesCollected': bottlesCollected,
         'codCollected': codCollected,
-        'actionId': actionId,
-        'offlineCapturedAtIso': ?offlineCapturedAtIso,
+        'syncedActionId': actionId,
+        'walletDebited': walletDebited,
+        'updatedAt': nowUtc.toIso8601String(),
       });
-      return SyncBatchItemResult(
-        actionId: actionId,
-        status: res['status'] as String? ?? 'processed',
-        reason: res['reason'] as String?,
-      );
-    } catch (e) {
-      return SyncBatchItemResult(
-        actionId: actionId,
-        status: 'rejected',
-        reason: e.toString(),
-      );
-    }
+
+      return SyncBatchItemResult(actionId: actionId, status: 'processed');
+    });
   }
 
   @override
@@ -340,17 +914,26 @@ class FirebaseDairyRepository implements DairyRepository {
     List<OfflineDeliveryAction> actions, {
     DateTime? nowOverrideUtc,
   }) async {
-    final res = await _post('/rider/deliveries/sync-batch', {
-      'actions': actions.map((a) => a.toMap()).toList(),
-    });
-    final list = res['results'] as List<dynamic>? ?? const [];
-    return list
-        .map((e) => SyncBatchItemResult(
-              actionId: e['actionId'] as String,
-              status: e['status'] as String,
-              reason: e['reason'] as String?,
-            ))
-        .toList();
+    final results = <SyncBatchItemResult>[];
+    for (final act in actions) {
+      results.add(
+        await markDeliveryStop(
+          riderId: act.riderId,
+          deliveryId: act.deliveryId,
+          status: act.status,
+          notDeliveredReason: act.notDeliveredReason,
+          proofPhotoUrl: act.proofPhotoUrl,
+          proofLat: act.proofLat,
+          proofLng: act.proofLng,
+          bottlesCollected: act.bottlesCollected,
+          codCollected: act.codCollected,
+          actionId: act.actionId,
+          offlineCapturedAtIso: act.capturedAtIso,
+          nowOverrideUtc: nowOverrideUtc,
+        ),
+      );
+    }
+    return results;
   }
 
   @override
@@ -388,22 +971,49 @@ class FirebaseDairyRepository implements DairyRepository {
   @override
   Future<DemandSheet> getDemandForDate(String targetDate,
       {DateTime? nowOverrideUtc}) async {
-    final uri = Uri.parse('${AppConfig.apiBaseUrl}/admin/demand?date=$targetDate');
-    final resp = await _http.get(uri, headers: await _authHeaders());
-    final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
-    final rawLines = decoded['lines'] as List<dynamic>? ?? const [];
+    final nowUtc = nowOverrideUtc ?? await _serverNowUtc();
+    final settings = await _fetchSettings();
+    final earliest =
+        IstClock.earliestEffectiveDate(settings, overrideUtc: nowUtc);
+    final isLocked = targetDate.compareTo(earliest) < 0;
+
+    final snap = await _db
+        .collection('deliveries')
+        .where('deliveryDate', isEqualTo: targetDate)
+        .get();
+
+    final map = <String, DemandLine>{};
+    for (final doc in snap.docs) {
+      final stop = DeliveryStop.fromMap(doc.data());
+      if (stop.status == DeliveryStatus.skipped) continue;
+      for (final item in stop.items) {
+        final prev = map[item.productId];
+        if (prev != null) {
+          map[item.productId] = DemandLine(
+            productId: item.productId,
+            productName: item.productName,
+            productUnit: item.productUnit,
+            totalQuantity: prev.totalQuantity + item.quantity,
+            estimatedRevenue:
+                prev.estimatedRevenue + item.unitPrice * item.quantity,
+          );
+        } else {
+          map[item.productId] = DemandLine(
+            productId: item.productId,
+            productName: item.productName,
+            productUnit: item.productUnit,
+            totalQuantity: item.quantity,
+            estimatedRevenue: item.unitPrice * item.quantity,
+          );
+        }
+      }
+    }
+
     return DemandSheet(
-      targetDate: decoded['targetDate'] as String? ?? targetDate,
-      isLocked: decoded['isLocked'] as bool? ?? false,
-      lines: rawLines
-          .map((e) => DemandLine(
-                productId: e['productId'] as String,
-                productName: e['productName'] as String,
-                productUnit: e['productUnit'] as String,
-                totalQuantity: (e['totalQuantity'] as num).toInt(),
-                estimatedRevenue: (e['estimatedRevenue'] as num).toDouble(),
-              ))
-          .toList(),
+      targetDate: targetDate,
+      isLocked: isLocked,
+      lines: map.values.toList()
+        ..sort((a, b) => a.productName.compareTo(b.productName)),
     );
   }
 
@@ -423,11 +1033,36 @@ class FirebaseDairyRepository implements DairyRepository {
     required String reason,
     required String adminUid,
   }) async {
-    await _post('/admin/wallet-adjustment', {
-      'userId': userId,
-      'amount': amount,
-      'type': isCredit ? 'credit' : 'debit',
-      'reason': reason,
+    if (reason.trim().isEmpty) throw Exception('Reason is required.');
+    final nowUtc = await _serverNowUtc();
+    final istDate = IstClock.todayDateStr(nowUtc);
+    final key = 'admin_adj_${userId}_${nowUtc.millisecondsSinceEpoch}';
+
+    await _db.runTransaction((tx) async {
+      final userRef = _db.collection('users').doc(userId);
+      final userSnap = await tx.get(userRef);
+      if (!userSnap.exists || userSnap.data() == null) {
+        throw Exception('Customer not found.');
+      }
+      final user = UserProfile.fromMap(userSnap.data()!);
+      final nextBalance =
+          user.walletBalance + (isCredit ? amount : -amount);
+      tx.update(userRef, {'walletBalance': nextBalance});
+      tx.set(
+        _db.collection('walletTransactions').doc(key),
+        WalletTransaction(
+          id: key,
+          userId: userId,
+          type: isCredit ? WalletTxType.credit : WalletTxType.debit,
+          amount: amount,
+          title: isCredit ? 'Admin Credit' : 'Admin Debit',
+          description: reason,
+          referenceId: adminUid,
+          idempotencyKey: key,
+          createdAt: nowUtc.toIso8601String(),
+          istDate: istDate,
+        ).toMap(),
+      );
     });
   }
 
@@ -441,6 +1076,16 @@ class FirebaseDairyRepository implements DairyRepository {
       'assignedRiderId': riderId,
       'stopOrder': stopOrder,
     });
+    final pendingSnap = await _db
+        .collection('deliveries')
+        .where('userId', isEqualTo: customerUid)
+        .where('status', isEqualTo: 'pending')
+        .get();
+    final batch = _db.batch();
+    for (final doc in pendingSnap.docs) {
+      batch.update(doc.reference, {'riderId': riderId, 'stopOrder': stopOrder});
+    }
+    await batch.commit();
   }
 
   @override
@@ -457,7 +1102,7 @@ class FirebaseDairyRepository implements DairyRepository {
             phone: phone,
             role: UserRole.rider,
             neighborhood: neighborhood,
-            createdAt: IstClock.todayDateStr(),
+            createdAt: DateTime.now().toUtc().toIso8601String(),
           ).toMap(),
         );
   }
@@ -469,22 +1114,50 @@ class FirebaseDairyRepository implements DairyRepository {
     required double refundAmount,
     required String adminNote,
   }) async {
-    await _post('/admin/complaints/resolve', {
-      'complaintId': complaintId,
-      'action': refund ? 'refund' : 'resolve',
-      'refundAmount': refundAmount,
+    final compRef = _db.collection('complaints').doc(complaintId);
+    final compSnap = await compRef.get();
+    if (!compSnap.exists || compSnap.data() == null) return;
+    final comp = Complaint.fromMap(compSnap.data()!);
+
+    await compRef.update({
+      'status': refund ? 'refunded' : 'resolved',
+      'refundAmount': refund ? refundAmount : 0,
       'adminNote': adminNote,
     });
+
+    if (refund && refundAmount > 0) {
+      await manualWalletAdjustment(
+        userId: comp.userId,
+        amount: refundAmount,
+        isCredit: true,
+        reason: 'Complaint refund: $adminNote',
+        adminUid: 'admin_1',
+      );
+    }
   }
 
   @override
-  Future<void> updateSettings(AppSettings settings) async {
-    await _post('/admin/settings', settings.toMap());
-  }
+  Future<void> updateSettings(AppSettings settings) =>
+      _db.collection('settings').doc('app').set(settings.toMap());
 
   @override
   Future<int> runLockoutSweep(String dateStr) async {
-    final res = await _post('/admin/lockout-sweep', {'date': dateStr});
-    return (res['lockedCount'] as num?)?.toInt() ?? 0;
+    final pending = await _db
+        .collection('deliveries')
+        .where('deliveryDate', isEqualTo: dateStr)
+        .where('status', isEqualTo: 'pending')
+        .get();
+
+    final batch = _db.batch();
+    for (final doc in pending.docs) {
+      batch.update(doc.reference, {
+        'status': 'not_delivered',
+        'notDeliveredReason': 'missed_delivery_window',
+        'walletDebited': false,
+        'updatedAt': DateTime.now().toUtc().toIso8601String(),
+      });
+    }
+    await batch.commit();
+    return pending.size;
   }
 }

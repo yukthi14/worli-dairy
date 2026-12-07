@@ -1011,4 +1011,20 @@ class LocalDairyRepository implements DairyRepository {
     _emit();
     return count;
   }
+
+  @override
+  Future<void> reseedDemoData() async {
+    final bundle = SeedDataFactory.create();
+    _settings = bundle.settings;
+    _products = List.of(bundle.products);
+    _users = List.of(bundle.users);
+    _subscriptions = List.of(bundle.subscriptions);
+    _deliveries = List.of(bundle.deliveries);
+    _transactions = List.of(bundle.transactions);
+    _offers = List.of(bundle.offers);
+    _complaints = List.of(bundle.complaints);
+    _processedIdempotencyKeys.clear();
+    _pendingOrders.clear();
+    _emit();
+  }
 }

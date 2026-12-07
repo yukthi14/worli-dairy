@@ -202,4 +202,5 @@ abstract class DairyRepository {
   });
   Future<void> updateSettings(AppSettings settings);
   Future<int> runLockoutSweep(String dateStr);
+  Future<void> reseedDemoData();
 }
