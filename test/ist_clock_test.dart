@@ -225,5 +225,170 @@ void main() {
       final restoredUser = await repo2.watchUser('cust_1').first;
       expect(restoredUser!.walletBalance, 2520);
     });
+
+    test('free_days offer credits 2 free days (₹120) and enforces usage limit', () async {
+      final repo = LocalDairyRepository();
+      final startBal = (await repo.watchUser('cust_1').first)!.walletBalance;
+
+      // 1st recharge with off_30day_2free (₹1800+ -> +₹120 bonus)
+      final o1 = await repo.createRazorpayOrder(
+        userId: 'cust_1',
+        amountInr: 1800,
+        offerId: 'off_30day_2free',
+      );
+      expect(o1.previewBonusInr, 120);
+      await repo.verifyRazorpayPayment(
+        userId: 'cust_1',
+        orderId: o1.orderId,
+        paymentId: 'pay_free_1',
+        signature: 'sig_ok',
+      );
+
+      // 2nd recharge hits limit 2/2 -> still +₹120
+      final o2 = await repo.createRazorpayOrder(
+        userId: 'cust_1',
+        amountInr: 1800,
+        offerId: 'off_30day_2free',
+      );
+      expect(o2.previewBonusInr, 120);
+      await repo.verifyRazorpayPayment(
+        userId: 'cust_1',
+        orderId: o2.orderId,
+        paymentId: 'pay_free_2',
+        signature: 'sig_ok',
+      );
+
+      // 3rd recharge exceeds usageLimitPerCustomer (2) -> ₹0 bonus
+      final o3 = await repo.createRazorpayOrder(
+        userId: 'cust_1',
+        amountInr: 1800,
+        offerId: 'off_30day_2free',
+      );
+      expect(o3.previewBonusInr, 0);
+      await repo.verifyRazorpayPayment(
+        userId: 'cust_1',
+        orderId: o3.orderId,
+        paymentId: 'pay_free_3',
+        signature: 'sig_ok',
+      );
+
+      final userAfter = await repo.watchUser('cust_1').first;
+      expect(userAfter!.walletBalance, startBal + 5400 + 240);
+      expect(userAfter.usedOfferCounts['off_30day_2free'], 2);
+    });
+
+    test('new_sub_discount charges ₹1 on new subscriber milk delivery', () async {
+      // Dec 9, 2026 10:00 AM UTC -> 3:30 PM IST (before 8 PM cutoff)
+      final setupUtc = DateTime.utc(2026, 12, 9, 10, 0);
+      final repo = LocalDairyRepository(initialNowUtc: setupUtc);
+
+      final order = await repo.createRazorpayOrder(
+        userId: 'cust_2',
+        amountInr: 100,
+      );
+      await repo.verifyRazorpayPayment(
+        userId: 'cust_2',
+        orderId: order.orderId,
+        paymentId: 'pay_new_sub',
+        signature: 'sig_ok',
+      );
+
+      final saveRes = await repo.upsertSubscription(
+        userId: 'cust_2',
+        productId: 'prod_cow_milk',
+        quantity: 1,
+        frequency: SubscriptionFrequency.daily,
+        weekdays: const [1, 2, 3, 4, 5, 6, 7],
+        startDate: '2026-12-10',
+        deliveryInstructions: 'Leave at the door',
+        nowOverrideUtc: setupUtc,
+      );
+      expect(saveRes.ok, true);
+
+      // Dec 10, 2026 6:15 AM IST -> 00:45 UTC (before 7 AM lockout)
+      final deliveryUtc = DateTime.utc(2026, 12, 10, 0, 45);
+      final markRes = await repo.markDeliveryStop(
+        riderId: 'rider_1',
+        deliveryId: 'cust_2_2026-12-10',
+        status: DeliveryStatus.delivered,
+        proofLat: 12.90,
+        proofLng: 77.58,
+        actionId: 'new_sub_day1',
+        nowOverrideUtc: deliveryUtc,
+      );
+      expect(markRes.status, 'processed');
+
+      final cust2 = await repo.watchUser('cust_2').first;
+      expect(cust2!.walletBalance, 99); // Charged ₹1 instead of ₹60
+      expect(cust2.usedOfferCounts['off_1rs_new_sub'], 1);
+    });
+
+    test('90-day streak awards ₹250 milestone once without double-awarding', () async {
+      final setupUtc = DateTime.utc(2026, 12, 9, 10, 0); // 3:30 PM IST Dec 9
+      final baseMorningUtc = DateTime.utc(2026, 12, 10, 0, 30); // 6:00 AM IST Dec 10
+      final repo = LocalDairyRepository(initialNowUtc: setupUtc);
+
+      // Ensure cust_1 has a daily subscription active from 2026-12-10
+      await repo.upsertSubscription(
+        userId: 'cust_1',
+        subscriptionId: 'sub_cust_1_prod_cow_milk',
+        productId: 'prod_cow_milk',
+        quantity: 1,
+        frequency: SubscriptionFrequency.daily,
+        weekdays: const [1, 2, 3, 4, 5, 6, 7],
+        startDate: '2026-12-10',
+        deliveryInstructions: 'Leave at the door',
+        nowOverrideUtc: setupUtc,
+      );
+
+      // Fund wallet so 61 daily deliveries succeed cleanly
+      final order = await repo.createRazorpayOrder(
+        userId: 'cust_1',
+        amountInr: 5000,
+      );
+      await repo.verifyRazorpayPayment(
+        userId: 'cust_1',
+        orderId: order.orderId,
+        paymentId: 'pay_streak_90',
+        signature: 'sig_ok',
+      );
+
+      // cust_1 starts at streakCount = 30; deliver 61 consecutive days (31..91)
+      for (var i = 0; i < 61; i++) {
+        final dayMorningUtc = baseMorningUtc.add(Duration(days: i));
+        final dStr = IstClock.todayDateStr(dayMorningUtc);
+        if (i >= 2) {
+          // Restore/create stop 2 days ahead at noon IST (before cutoff)
+          final preCutoffUtc =
+              dayMorningUtc.subtract(const Duration(days: 1, hours: 6));
+          await repo.toggleSkipDate(
+            userId: 'cust_1',
+            targetDate: dStr,
+            isSkipped: false,
+            nowOverrideUtc: preCutoffUtc,
+          );
+        }
+        final res = await repo.markDeliveryStop(
+          riderId: 'rider_1',
+          deliveryId: 'cust_1_$dStr',
+          status: DeliveryStatus.delivered,
+          proofLat: 12.90,
+          proofLng: 77.58,
+          actionId: 's90_$i',
+          nowOverrideUtc: dayMorningUtc,
+        );
+        expect(res.status, 'processed');
+      }
+
+      final cust1 = await repo.watchUser('cust_1').first;
+      expect(cust1!.streakCount, 91);
+      expect(cust1.earnedBadges, containsAll(['streak_7', 'streak_30', 'streak_90']));
+
+      final txs = await repo.watchUserTransactions('cust_1').first;
+      final milestone90Txs =
+          txs.where((t) => t.id == 'milestone_cust_1_90').toList();
+      expect(milestone90Txs.length, 1);
+      expect(milestone90Txs.first.amount, 250);
+    });
   });
 }

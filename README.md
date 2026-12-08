@@ -6,7 +6,7 @@ A multi-role Flutter + Firebase mobile application (**Consumer**, **Rider**, and
 
 ## Test Login Credentials
 
-All test accounts use **Fixed Mock OTP: `123456`** (configurable in `lib/core/config/app_config.dart`). One-tap quick login buttons are also available on the login screen.
+All test accounts use **Fixed Mock OTP: `123456`** (configurable in `lib/core/config/app_config.dart`).
 
 | Role | Account State | Login (phone or email) | Password or OTP |
 | :--- | :--- | :--- | :--- |
@@ -31,7 +31,7 @@ All test accounts use **Fixed Mock OTP: `123456`** (configurable in `lib/core/co
 - **Firestore Transactions & Server Timestamps:**
   - `FieldValue.serverTimestamp()` (`serverClock/now`) enforces the **8:00 PM IST order cutoff** and **7:00 AM IST rider lockout** independent of the device clock.
   - Idempotent document keys (`delivery_{deliveryId}`, `rzp_{paymentId}`, `offer_{offerId}_{paymentId}`, `milestone_{uid}_{target}`) guarantee zero duplicate wallet debits, credits, or milestone rewards.
-- **Firebase Auth & Storage:** `FirebaseAuth` session + `firestore.rules` & `storage.rules`.
+- **Razorpay Test Mode Integration:** Uses Test Key ID (`rzp_test_nzu6iCwHCLKYTx`) via `razorpay_flutter` with Firestore transaction idempotency (`rzp_{paymentId}`, `offer_{offerId}_{paymentId}`). Since the standalone Node.js server was removed in favor of a pure Firebase architecture, server-side HMAC webhook signature verification is omitted.
 - **Auto-Seeding:** `FirebaseDairyRepository` seeds 6 products, 20 customers, 2 riders, 1 admin, 7 days of delivery history, offers, and sample complaints into Firestore if `products` is empty.
 
 ---

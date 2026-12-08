@@ -1,15 +1,15 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../core/models/user_profile.dart';
 import '../core/repositories/dairy_repository.dart';
 import '../core/services/offline_queue_service.dart';
-import '../core/widgets/dairy_widgets.dart';
 import '../features/admin/presentation/admin_shell_page.dart';
 import '../features/auth/bloc/auth_bloc.dart';
 import '../features/auth/presentation/login_page.dart';
+import '../features/auth/presentation/splash_page.dart';
 import '../features/consumer/presentation/consumer_shell_page.dart';
 import '../features/rider/presentation/rider_home_page.dart';
-import 'theme/app_colors.dart';
 import 'theme/app_theme.dart';
 
 class DairyDelightApp extends StatefulWidget {
@@ -18,11 +18,13 @@ class DairyDelightApp extends StatefulWidget {
     required this.repository,
     this.offlineQueueService,
     this.initialUser,
+    this.splashDuration = const Duration(milliseconds: 1400),
   });
 
   final DairyRepository repository;
   final OfflineQueueService? offlineQueueService;
   final UserProfile? initialUser;
+  final Duration splashDuration;
 
   @override
   State<DairyDelightApp> createState() => _DairyDelightAppState();
@@ -30,6 +32,28 @@ class DairyDelightApp extends StatefulWidget {
 
 class _DairyDelightAppState extends State<DairyDelightApp> {
   final _navigatorKey = GlobalKey<NavigatorState>();
+  bool _splashDone = false;
+  Timer? _splashTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.splashDuration <= Duration.zero) {
+      _splashDone = true;
+    } else {
+      _splashTimer = Timer(widget.splashDuration, () {
+        if (mounted) {
+          setState(() => _splashDone = true);
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _splashTimer?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -58,47 +82,43 @@ class _DairyDelightAppState extends State<DairyDelightApp> {
             theme: AppTheme.lightTheme,
             home: BlocBuilder<AuthBloc, AuthState>(
               builder: (context, state) {
-                if (state is AuthAuthenticated) {
+                Widget child;
+                if (!_splashDone ||
+                    state is AuthInitial ||
+                    state is AuthCheckingSession) {
+                  child = const SplashPage(key: ValueKey('splash'));
+                } else if (state is AuthAuthenticated) {
                   switch (state.user.role) {
                     case UserRole.consumer:
-                      return ConsumerShellPage(user: state.user);
+                      child = ConsumerShellPage(
+                        key: ValueKey('consumer_${state.user.uid}'),
+                        user: state.user,
+                      );
+                      break;
                     case UserRole.rider:
-                      return RiderHomePage(user: state.user);
+                      child = RiderHomePage(
+                        key: ValueKey('rider_${state.user.uid}'),
+                        user: state.user,
+                      );
+                      break;
                     case UserRole.admin:
-                      return AdminShellPage(user: state.user);
+                      child = AdminShellPage(
+                        key: ValueKey('admin_${state.user.uid}'),
+                        user: state.user,
+                      );
+                      break;
                   }
+                } else {
+                  child = const LoginPage(key: ValueKey('login'));
                 }
-                if (state is AuthInitial || state is AuthCheckingSession) {
-                  return const _SessionSplashPage();
-                }
-                return const LoginPage();
+
+                return AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 300),
+                  child: child,
+                );
               },
             ),
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SessionSplashPage extends StatelessWidget {
-  const _SessionSplashPage();
-
-  @override
-  Widget build(BuildContext context) {
-    return const Scaffold(
-      backgroundColor: AppColors.white,
-      body: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            DairyLogoWidget(
-              title: 'Dairy Delivery App',
-              subtitle: 'Freshness at your doorstep',
-            ),
-            SizedBox(height: 24),
-            CircularProgressIndicator(color: AppColors.navyBlue),
-          ],
         ),
       ),
     );

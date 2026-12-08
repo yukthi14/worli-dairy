@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../app/theme/app_colors.dart';
+import '../../../core/models/subscription.dart';
 import '../../../core/models/user_profile.dart';
 import '../bloc/admin_bloc.dart';
 
@@ -45,6 +46,17 @@ class _CustomersPageState extends State<CustomersPage> {
                 itemCount: filtered.length,
                 itemBuilder: (ctx, i) {
                   final customer = filtered[i];
+                  final customerSubs = state.subscriptions
+                      .where((s) =>
+                          s.userId == customer.uid &&
+                          s.status != SubscriptionStatus.cancelled)
+                      .toList();
+                  final subSummary = customerSubs.isEmpty
+                      ? 'No active subscription'
+                      : customerSubs
+                          .map((s) =>
+                              '${s.productName} ${s.productUnit} x${s.quantity} (${s.frequency.name}${s.status == SubscriptionStatus.paused ? ', paused' : ''})')
+                          .join(', ');
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 10),
                     child: Card(
@@ -67,7 +79,7 @@ class _CustomersPageState extends State<CustomersPage> {
                           ),
                         ),
                         subtitle: Text(
-                          '${customer.phone} • ${customer.neighborhood}\nStreak: ${customer.streakCount}d • Rider: ${customer.assignedRiderId ?? "Unassigned"}',
+                          '${customer.phone} • ${customer.neighborhood}\n$subSummary\nStreak: ${customer.streakCount}d • Rider: ${customer.assignedRiderId ?? "Unassigned"}',
                         ),
                         isThreeLine: true,
                         trailing: Column(

@@ -18,6 +18,7 @@ class AdminStarted extends AdminEvent {
 class _AdminStreamUpdated extends AdminEvent {
   const _AdminStreamUpdated({
     this.users,
+    this.subscriptions,
     this.products,
     this.offers,
     this.complaints,
@@ -26,6 +27,7 @@ class _AdminStreamUpdated extends AdminEvent {
   });
 
   final List<UserProfile>? users;
+  final List<Subscription>? subscriptions;
   final List<Product>? products;
   final List<Offer>? offers;
   final List<Complaint>? complaints;
@@ -123,6 +125,7 @@ class AdminState extends Equatable {
   const AdminState({
     this.isLoading = true,
     this.users = const [],
+    this.subscriptions = const [],
     this.products = const [],
     this.offers = const [],
     this.complaints = const [],
@@ -136,6 +139,7 @@ class AdminState extends Equatable {
 
   final bool isLoading;
   final List<UserProfile> users;
+  final List<Subscription> subscriptions;
   final List<Product> products;
   final List<Offer> offers;
   final List<Complaint> complaints;
@@ -160,6 +164,7 @@ class AdminState extends Equatable {
   AdminState copyWith({
     bool? isLoading,
     List<UserProfile>? users,
+    List<Subscription>? subscriptions,
     List<Product>? products,
     List<Offer>? offers,
     List<Complaint>? complaints,
@@ -174,6 +179,7 @@ class AdminState extends Equatable {
     return AdminState(
       isLoading: isLoading ?? this.isLoading,
       users: users ?? this.users,
+      subscriptions: subscriptions ?? this.subscriptions,
       products: products ?? this.products,
       offers: offers ?? this.offers,
       complaints: complaints ?? this.complaints,
@@ -191,6 +197,7 @@ class AdminState extends Equatable {
   List<Object?> get props => [
         isLoading,
         users,
+        subscriptions,
         products,
         offers,
         complaints,
@@ -234,6 +241,10 @@ class AdminBloc extends Bloc<AdminEvent, AdminState> {
       (u) => add(_AdminStreamUpdated(users: u)),
       onError: (_) => add(const _AdminStreamUpdated()),
     ));
+    _subs.add(_repository.watchAllSubscriptions().listen(
+      (s) => add(_AdminStreamUpdated(subscriptions: s)),
+      onError: (_) => add(const _AdminStreamUpdated()),
+    ));
     _subs.add(_repository.watchProducts().listen(
       (p) => add(_AdminStreamUpdated(products: p)),
       onError: (_) => add(const _AdminStreamUpdated()),
@@ -266,6 +277,7 @@ class AdminBloc extends Bloc<AdminEvent, AdminState> {
       state.copyWith(
         isLoading: false,
         users: event.users,
+        subscriptions: event.subscriptions,
         products: event.products,
         offers: event.offers,
         complaints: event.complaints,

@@ -1,3 +1,5 @@
+import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../app/theme/app_colors.dart';
@@ -297,6 +299,41 @@ class _AdminOffersReportsPageState extends State<AdminOffersReportsPage> {
                               ),
                               const SizedBox(height: 4),
                               Text(c.description),
+                              if (c.photoUrl != null &&
+                                  c.photoUrl!.isNotEmpty) ...[
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: [
+                                    if (!kIsWeb &&
+                                        !c.photoUrl!.startsWith('http') &&
+                                        File(c.photoUrl!).existsSync())
+                                      ClipRRect(
+                                        borderRadius: BorderRadius.circular(6),
+                                        child: Image.file(
+                                          File(c.photoUrl!),
+                                          width: 44,
+                                          height: 44,
+                                          fit: BoxFit.cover,
+                                        ),
+                                      )
+                                    else
+                                      const Icon(
+                                        Icons.photo_camera_back_outlined,
+                                        size: 18,
+                                        color: AppColors.navyBlue,
+                                      ),
+                                    const SizedBox(width: 6),
+                                    const Text(
+                                      'Customer photo attached',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: AppColors.navyBlue,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
                               if (c.status == 'open') ...[
                                 const SizedBox(height: 10),
                                 Row(

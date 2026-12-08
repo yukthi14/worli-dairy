@@ -174,6 +174,7 @@ abstract class DairyRepository {
 
   // Admin
   Stream<List<UserProfile>> watchAllUsers();
+  Stream<List<Subscription>> watchAllSubscriptions();
   Stream<List<DeliveryStop>> watchDeliveriesForDate(String dateStr);
   Stream<List<DeliveryStop>> watchAllDeliveries();
 

@@ -17,7 +17,10 @@ void main() {
     final repo = LocalDairyRepository();
     await tester.pumpWidget(DairyDelightApp(repository: repo));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Morning Delivery • 5:00 – 7:00 AM'), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 1500));
+    await tester.pump(const Duration(milliseconds: 350));
 
     expect(find.text('Dairy Delivery App'), findsOneWidget);
     expect(find.text('Login with Phone'), findsOneWidget);
@@ -91,7 +94,11 @@ void main() {
     );
 
     await tester.pumpWidget(
-      DairyDelightApp(repository: repo, initialUser: cachedUser),
+      DairyDelightApp(
+        repository: repo,
+        initialUser: cachedUser,
+        splashDuration: Duration.zero,
+      ),
     );
     await tester.pump();
 

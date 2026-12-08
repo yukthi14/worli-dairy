@@ -148,7 +148,7 @@ class LocalDairyRepository implements DairyRepository {
     String? name,
   }) async {
     if (otp != '123456') {
-      throw Exception('Invalid OTP. Please enter 123456.');
+      throw Exception('Invalid OTP.');
     }
     final digits = phone.replaceAll(RegExp(r'\D'), '');
     final normalized = phone.startsWith('+')
@@ -748,19 +748,52 @@ class LocalDairyRepository implements DairyRepository {
     var streak = _users[uIdx].streakCount;
     final badges = List<String>.from(_users[uIdx].earnedBadges);
 
+    // Evaluate active new-subscriber ₹1 milk offer if eligible
+    var effectiveCharge = stop.totalAmount;
+    final usedMap = Map<String, int>.from(_users[uIdx].usedOfferCounts);
+    final priorDeliveredCount = _deliveries
+        .where((d) =>
+            d.userId == stop.userId && d.status == DeliveryStatus.delivered)
+        .length;
+    final todayStr = IstClock.todayDateStr(nowUtc);
+    final newSubIdx = _offers.indexWhere((o) =>
+        o.isActive &&
+        o.type == OfferType.newSubDiscount &&
+        todayStr.compareTo(o.startDate) >= 0 &&
+        todayStr.compareTo(o.endDate) <= 0);
+    if (newSubIdx >= 0 && priorDeliveredCount < 7) {
+      final newSubOffer = _offers[newSubIdx];
+      final used = usedMap[newSubOffer.id] ?? 0;
+      final milkItems = stop.items.where((i) => !i.isAddon);
+      if (used < newSubOffer.usageLimitPerCustomer && milkItems.isNotEmpty) {
+        final firstMilk = milkItems.first;
+        final promoPrice =
+            newSubOffer.value < firstMilk.unitPrice ? newSubOffer.value : firstMilk.unitPrice;
+        final discount = (firstMilk.unitPrice - promoPrice).clamp(0.0, effectiveCharge);
+        if (discount > 0) {
+          effectiveCharge = (effectiveCharge - discount).clamp(0.0, double.infinity);
+          usedMap[newSubOffer.id] = used + 1;
+          _offers[newSubIdx] = newSubOffer.copyWith(
+            usedCount: newSubOffer.usedCount + 1,
+            totalDiscountGiven: newSubOffer.totalDiscountGiven + discount,
+          );
+        }
+      }
+    }
+
     if (!_processedIdempotencyKeys.contains(debitKey) &&
-        stop.totalAmount > 0 &&
-        codCollected < stop.totalAmount) {
-      if (balance >= stop.totalAmount) {
+        effectiveCharge > 0 &&
+        codCollected < effectiveCharge) {
+      if (balance >= effectiveCharge) {
         _processedIdempotencyKeys.add(debitKey);
-        balance -= stop.totalAmount;
+        balance -= effectiveCharge;
         walletDebited = true;
         _transactions.add(
           WalletTransaction(
             id: debitKey,
             userId: stop.userId,
             type: WalletTxType.debit,
-            amount: stop.totalAmount,
+            amount: effectiveCharge,
             title: 'Milk Purchase',
             description: stop.items
                 .map((i) => '${i.productName} x${i.quantity}')
@@ -768,49 +801,39 @@ class LocalDairyRepository implements DairyRepository {
             referenceId: stop.id,
             idempotencyKey: debitKey,
             createdAt: nowUtc.toIso8601String(),
-            istDate: IstClock.todayDateStr(nowUtc),
+            istDate: todayStr,
           ),
         );
         streak += 1;
-        // Milestone checks
-        if (streak >= 7 && !badges.contains('streak_7')) {
-          badges.add('streak_7');
-          balance += 25;
-          _transactions.add(
-            WalletTransaction(
-              id: 'milestone_${stop.userId}_7',
-              userId: stop.userId,
-              type: WalletTxType.offer,
-              amount: 25,
-              title: 'Milestone Reward',
-              description: '7-Day Freshness Streak Bonus',
-              idempotencyKey: 'milestone_${stop.userId}_7',
-              createdAt: nowUtc.toIso8601String(),
-              istDate: IstClock.todayDateStr(nowUtc),
-            ),
-          );
-        }
-        if (streak >= 30 && !badges.contains('streak_30')) {
-          badges.add('streak_30');
-          balance += 60;
-          _transactions.add(
-            WalletTransaction(
-              id: 'milestone_${stop.userId}_30',
-              userId: stop.userId,
-              type: WalletTxType.offer,
-              amount: 60,
-              title: 'Milestone Reward',
-              description: '30-Day Streak — Free Curd Bonus',
-              idempotencyKey: 'milestone_${stop.userId}_30',
-              createdAt: nowUtc.toIso8601String(),
-              istDate: IstClock.todayDateStr(nowUtc),
-            ),
-          );
+        // Milestone checks (7, 30, 90 days)
+        for (final milestone in const [
+          ('streak_7', 7, 25.0, '7-Day Freshness Streak Bonus'),
+          ('streak_30', 30, 60.0, '30-Day Streak — Free Curd Bonus'),
+          ('streak_90', 90, 250.0, '90-Day Dairy Champion Bonus'),
+        ]) {
+          if (streak >= milestone.$2 && !badges.contains(milestone.$1)) {
+            badges.add(milestone.$1);
+            balance += milestone.$3;
+            final mKey = 'milestone_${stop.userId}_${milestone.$2}';
+            _transactions.add(
+              WalletTransaction(
+                id: mKey,
+                userId: stop.userId,
+                type: WalletTxType.offer,
+                amount: milestone.$3,
+                title: 'Milestone Reward',
+                description: milestone.$4,
+                idempotencyKey: mKey,
+                createdAt: nowUtc.toIso8601String(),
+                istDate: todayStr,
+              ),
+            );
+          }
         }
       } else {
         streak = 0;
       }
-    } else if (codCollected >= stop.totalAmount) {
+    } else if (codCollected >= effectiveCharge) {
       streak += 1;
     }
 
@@ -828,6 +851,7 @@ class LocalDairyRepository implements DairyRepository {
           streak > _users[uIdx].longestStreak ? streak : _users[uIdx].longestStreak,
       earnedBadges: badges,
       bottlesDueForReturn: nextBottles,
+      usedOfferCounts: usedMap,
     );
 
     _deliveries[idx] = stop.copyWith(
@@ -890,6 +914,10 @@ class LocalDairyRepository implements DairyRepository {
   @override
   Stream<List<UserProfile>> watchAllUsers() =>
       _reactive(() => List.of(_users));
+
+  @override
+  Stream<List<Subscription>> watchAllSubscriptions() =>
+      _reactive(() => List.of(_subscriptions));
 
   @override
   Stream<List<DeliveryStop>> watchDeliveriesForDate(String dateStr) =>

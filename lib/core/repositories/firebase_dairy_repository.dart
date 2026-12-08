@@ -1045,6 +1045,37 @@ class FirebaseDairyRepository implements DairyRepository {
           final nowUtc = nowOverrideUtc ?? await _serverNowUtc();
           final settings = await _fetchSettings();
           final ist = IstClock.nowIst(nowUtc);
+          final todayStr = IstClock.todayDateStr(nowUtc);
+
+          final preDelSnap =
+              await _db.collection('deliveries').doc(deliveryId).get();
+          var priorDeliveredCount = 0;
+          String? newSubOfferId;
+          if (preDelSnap.exists && preDelSnap.data() != null) {
+            final preStop = DeliveryStop.fromMap(preDelSnap.data()!);
+            final priorSnap = await _db
+                .collection('deliveries')
+                .where('userId', isEqualTo: preStop.userId)
+                .where('status', isEqualTo: 'delivered')
+                .limit(7)
+                .get();
+            priorDeliveredCount = priorSnap.docs.length;
+            if (priorDeliveredCount < 7) {
+              final offersSnap = await _db
+                  .collection('offers')
+                  .where('type', isEqualTo: OfferType.newSubDiscount.apiValue)
+                  .where('isActive', isEqualTo: true)
+                  .get();
+              for (final doc in offersSnap.docs) {
+                final o = Offer.fromMap(doc.data());
+                if (todayStr.compareTo(o.startDate) >= 0 &&
+                    todayStr.compareTo(o.endDate) <= 0) {
+                  newSubOfferId = o.id;
+                  break;
+                }
+              }
+            }
+          }
 
           return _db.runTransaction((tx) async {
       final delRef = _db.collection('deliveries').doc(deliveryId);
@@ -1130,16 +1161,55 @@ class FirebaseDairyRepository implements DairyRepository {
       final debitTxRef = _db.collection('walletTransactions').doc(debitKey);
       final existingDebit = await tx.get(debitTxRef);
 
+      DocumentReference<Map<String, dynamic>>? newSubOfferRef;
+      Offer? newSubOffer;
+      if (!existingDebit.exists &&
+          newSubOfferId != null &&
+          priorDeliveredCount < 7) {
+        newSubOfferRef = _db.collection('offers').doc(newSubOfferId);
+        final offerSnap = await tx.get(newSubOfferRef);
+        if (offerSnap.exists && offerSnap.data() != null) {
+          final parsed = Offer.fromMap(offerSnap.data()!);
+          if (parsed.isActive &&
+              parsed.type == OfferType.newSubDiscount &&
+              todayStr.compareTo(parsed.startDate) >= 0 &&
+              todayStr.compareTo(parsed.endDate) <= 0) {
+            newSubOffer = parsed;
+          }
+        }
+      }
+
       var balance = user.walletBalance;
       var walletDebited = false;
       var streak = user.streakCount;
       final badges = List<String>.from(user.earnedBadges);
+      final usedMap = Map<String, int>.from(user.usedOfferCounts);
+
+      var effectiveCharge = stop.totalAmount;
+      var appliedOfferDiscount = 0.0;
+      if (newSubOffer != null) {
+        final used = usedMap[newSubOffer.id] ?? 0;
+        final milkItems = stop.items.where((i) => !i.isAddon);
+        if (used < newSubOffer.usageLimitPerCustomer && milkItems.isNotEmpty) {
+          final firstMilk = milkItems.first;
+          final promoPrice = newSubOffer.value < firstMilk.unitPrice
+              ? newSubOffer.value
+              : firstMilk.unitPrice;
+          final discount =
+              (firstMilk.unitPrice - promoPrice).clamp(0.0, effectiveCharge);
+          if (discount > 0) {
+            appliedOfferDiscount = discount;
+            effectiveCharge =
+                (effectiveCharge - discount).clamp(0.0, double.infinity);
+          }
+        }
+      }
 
       if (!existingDebit.exists &&
-          stop.totalAmount > 0 &&
-          codCollected < stop.totalAmount) {
-        if (balance >= stop.totalAmount) {
-          balance -= stop.totalAmount;
+          effectiveCharge > 0 &&
+          codCollected < effectiveCharge) {
+        if (balance >= effectiveCharge) {
+          balance -= effectiveCharge;
           walletDebited = true;
           tx.set(
             debitTxRef,
@@ -1147,7 +1217,7 @@ class FirebaseDairyRepository implements DairyRepository {
               id: debitKey,
               userId: stop.userId,
               type: WalletTxType.debit,
-              amount: stop.totalAmount,
+              amount: effectiveCharge,
               title: 'Milk Purchase',
               description: stop.items
                   .map((i) => '${i.productName} x${i.quantity}')
@@ -1155,9 +1225,19 @@ class FirebaseDairyRepository implements DairyRepository {
               referenceId: stop.id,
               idempotencyKey: debitKey,
               createdAt: nowUtc.toIso8601String(),
-              istDate: IstClock.todayDateStr(nowUtc),
+              istDate: todayStr,
             ).toMap(),
           );
+          if (newSubOffer != null &&
+              newSubOfferRef != null &&
+              appliedOfferDiscount > 0) {
+            usedMap[newSubOffer.id] = (usedMap[newSubOffer.id] ?? 0) + 1;
+            tx.update(newSubOfferRef, {
+              'usedCount': newSubOffer.usedCount + 1,
+              'totalDiscountGiven':
+                  newSubOffer.totalDiscountGiven + appliedOfferDiscount,
+            });
+          }
           streak += 1;
 
           if (streak >= 7 && !badges.contains('streak_7')) {
@@ -1198,10 +1278,29 @@ class FirebaseDairyRepository implements DairyRepository {
               ).toMap(),
             );
           }
+          if (streak >= 90 && !badges.contains('streak_90')) {
+            badges.add('streak_90');
+            balance += 250;
+            final key = 'milestone_${stop.userId}_90';
+            tx.set(
+              _db.collection('walletTransactions').doc(key),
+              WalletTransaction(
+                id: key,
+                userId: stop.userId,
+                type: WalletTxType.offer,
+                amount: 250,
+                title: 'Milestone Reward',
+                description: '90-Day Dairy Champion Bonus',
+                idempotencyKey: key,
+                createdAt: nowUtc.toIso8601String(),
+                istDate: IstClock.todayDateStr(nowUtc),
+              ).toMap(),
+            );
+          }
         } else {
           streak = 0;
         }
-      } else if (codCollected >= stop.totalAmount) {
+      } else if (codCollected >= effectiveCharge) {
         streak += 1;
       }
 
@@ -1218,6 +1317,7 @@ class FirebaseDairyRepository implements DairyRepository {
         'longestStreak':
             streak > user.longestStreak ? streak : user.longestStreak,
         'earnedBadges': badges,
+        'usedOfferCounts': usedMap,
         'bottlesDueForReturn': nextBottles,
       });
 
@@ -1305,6 +1405,17 @@ class FirebaseDairyRepository implements DairyRepository {
             .snapshots()
             .map((q) => q.docs.map((d) => UserProfile.fromMap(d.data())).toList()),
         _fallback.watchAllUsers,
+        isEmptyCheck: (list) => list.isEmpty,
+      );
+
+  @override
+  Stream<List<Subscription>> watchAllSubscriptions() => _streamWithFallback(
+        _db
+            .collection('subscriptions')
+            .snapshots()
+            .map((q) =>
+                q.docs.map((d) => Subscription.fromMap(d.data())).toList()),
+        _fallback.watchAllSubscriptions,
         isEmptyCheck: (list) => list.isEmpty,
       );
 

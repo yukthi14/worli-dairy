@@ -1,5 +1,8 @@
+import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import '../../../app/theme/app_colors.dart';
 import '../../../core/models/models.dart';
@@ -282,64 +285,159 @@ class _DeliveryCalendarPageState extends State<DeliveryCalendarPage> {
 
   void _showComplaintDialog(BuildContext context, DeliveryStop stop) {
     String category = 'spoilt';
+    String? photoPath;
     final descController = TextEditingController();
     final bloc = context.read<ConsumerBloc>();
+    final picker = ImagePicker();
 
     showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setState) => AlertDialog(
-          title: const Text('Raise Delivery Complaint'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              DropdownButtonFormField<String>(
-                initialValue: category,
-                items: const [
-                  DropdownMenuItem(value: 'spoilt', child: Text('Spoilt Milk')),
-                  DropdownMenuItem(value: 'leaked', child: Text('Leaked Pack')),
-                  DropdownMenuItem(
-                      value: 'missed_delivery',
-                      child: Text('Missed Delivery')),
+        builder: (ctx, setState) {
+          Future<void> pickPhoto(ImageSource source) async {
+            final picked = await picker.pickImage(
+              source: source,
+              imageQuality: 70,
+              maxWidth: 1200,
+            );
+            if (picked != null && ctx.mounted) {
+              setState(() => photoPath = picked.path);
+            }
+          }
+
+          return AlertDialog(
+            title: const Text('Raise Delivery Complaint'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  DropdownButtonFormField<String>(
+                    initialValue: category,
+                    items: const [
+                      DropdownMenuItem(
+                          value: 'spoilt', child: Text('Spoilt Milk')),
+                      DropdownMenuItem(
+                          value: 'leaked', child: Text('Leaked Pack')),
+                      DropdownMenuItem(
+                          value: 'missed_delivery',
+                          child: Text('Missed Delivery')),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setState(() => category = v);
+                    },
+                    decoration: const InputDecoration(labelText: 'Issue Type'),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: descController,
+                    maxLines: 3,
+                    decoration: const InputDecoration(
+                      labelText: 'Describe the issue',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Attach Photo (optional)',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () => pickPhoto(ImageSource.camera),
+                          icon: const Icon(Icons.camera_alt_outlined, size: 18),
+                          label: const Text('Camera'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () => pickPhoto(ImageSource.gallery),
+                          icon:
+                              const Icon(Icons.photo_library_outlined, size: 18),
+                          label: const Text('Gallery'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (photoPath != null) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: AppColors.lightBlue,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        children: [
+                          if (!kIsWeb)
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(6),
+                              child: Image.file(
+                                File(photoPath!),
+                                width: 36,
+                                height: 36,
+                                fit: BoxFit.cover,
+                              ),
+                            )
+                          else
+                            const Icon(Icons.image_outlined,
+                                color: AppColors.navyBlue),
+                          const SizedBox(width: 8),
+                          const Expanded(
+                            child: Text(
+                              'Photo attached',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.navyBlue,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            icon: const Icon(Icons.close, size: 18),
+                            onPressed: () => setState(() => photoPath = null),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ],
-                onChanged: (v) {
-                  if (v != null) setState(() => category = v);
-                },
-                decoration: const InputDecoration(labelText: 'Issue Type'),
               ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: descController,
-                maxLines: 3,
-                decoration: const InputDecoration(
-                  labelText: 'Describe the issue',
-                ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton(
+                onPressed: () {
+                  bloc.add(
+                    ConsumerComplaintSubmitted(
+                      deliveryId: stop.id,
+                      deliveryDate: stop.deliveryDate,
+                      category: category,
+                      description: descController.text.trim().isEmpty
+                          ? 'Quality issue reported by customer.'
+                          : descController.text.trim(),
+                      photoUrl: photoPath,
+                    ),
+                  );
+                  Navigator.pop(ctx);
+                },
+                child: const Text('Submit'),
               ),
             ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              onPressed: () {
-                bloc.add(
-                  ConsumerComplaintSubmitted(
-                    deliveryId: stop.id,
-                    deliveryDate: stop.deliveryDate,
-                    category: category,
-                    description: descController.text.trim().isEmpty
-                        ? 'Quality issue reported by customer.'
-                        : descController.text.trim(),
-                  ),
-                );
-                Navigator.pop(ctx);
-              },
-              child: const Text('Submit'),
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }
