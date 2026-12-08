@@ -95,6 +95,7 @@ class RiderState extends Equatable {
     this.rider,
     this.stops = const [],
     this.settings = const AppSettings(),
+    this.settingsLoaded = false,
     this.queuedActions = const [],
     this.deviceOffline = false,
     this.simulatedOffline = false,
@@ -108,6 +109,7 @@ class RiderState extends Equatable {
   final UserProfile? rider;
   final List<DeliveryStop> stops;
   final AppSettings settings;
+  final bool settingsLoaded;
   final List<OfflineDeliveryAction> queuedActions;
   final bool deviceOffline;
   final bool simulatedOffline;
@@ -155,6 +157,7 @@ class RiderState extends Equatable {
     UserProfile? rider,
     List<DeliveryStop>? stops,
     AppSettings? settings,
+    bool? settingsLoaded,
     List<OfflineDeliveryAction>? queuedActions,
     bool? deviceOffline,
     bool? simulatedOffline,
@@ -170,6 +173,7 @@ class RiderState extends Equatable {
       rider: rider ?? this.rider,
       stops: stops ?? this.stops,
       settings: settings ?? this.settings,
+      settingsLoaded: settingsLoaded ?? this.settingsLoaded,
       queuedActions: queuedActions ?? this.queuedActions,
       deviceOffline: deviceOffline ?? this.deviceOffline,
       simulatedOffline: simulatedOffline ?? this.simulatedOffline,
@@ -187,6 +191,7 @@ class RiderState extends Equatable {
         rider,
         stops,
         settings,
+        settingsLoaded,
         queuedActions,
         deviceOffline,
         simulatedOffline,
@@ -256,15 +261,18 @@ class RiderBloc extends Bloc<RiderEvent, RiderState> {
 
   void _onStreamUpdated(_RiderStreamUpdated event, Emitter<RiderState> emit) {
     final nextSettings = event.settings ?? state.settings;
+    final nextSettingsLoaded = state.settingsLoaded || event.settings != null;
     emit(
       state.copyWith(
         isLoading: false,
         rider: event.rider,
         stops: event.stops,
         settings: event.settings,
+        settingsLoaded: nextSettingsLoaded,
       ),
     );
-    if (!_lockoutSweepTriggered &&
+    if (nextSettingsLoaded &&
+        !_lockoutSweepTriggered &&
         !state.isOffline &&
         IstClock.isAfterLockout(nextSettings) &&
         (event.stops ?? state.stops)

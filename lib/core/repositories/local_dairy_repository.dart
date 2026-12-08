@@ -1116,6 +1116,7 @@ class LocalDairyRepository implements DairyRepository {
   Future<void> updateSettings(AppSettings settings) async {
     _settings = settings;
     _emit();
+    await _saveToPrefs();
   }
 
   @override

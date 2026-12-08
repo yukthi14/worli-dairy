@@ -95,7 +95,8 @@ class _DeliveryDetailsPageState extends State<DeliveryDetailsPage> {
           (s) => s.id == widget.stopId,
           orElse: () => state.effectiveStops.first,
         );
-        final isLocked = IstClock.isAfterLockout(state.settings);
+        final isLocked =
+            state.settingsLoaded && IstClock.isAfterLockout(state.settings);
         final isPending = stop.status == DeliveryStatus.pending;
 
         return Scaffold(

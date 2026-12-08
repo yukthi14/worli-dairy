@@ -390,5 +390,37 @@ void main() {
       expect(milestone90Txs.length, 1);
       expect(milestone90Txs.first.amount, 250);
     });
+
+    test('updated operational settings persist across logout, login, and restart', () async {
+      final repo1 = LocalDairyRepository(persistToPrefs: true);
+      await repo1.init();
+
+      await repo1.loginWithPhoneOtp(phone: '+919900000001', otp: '123456');
+      await repo1.updateSettings(
+        const AppSettings(
+          cutoffHourIst: 21,
+          cutoffMinuteIst: 30,
+          lockoutHourIst: 18,
+          lockoutMinuteIst: 45,
+          offlineGraceMinutes: 40,
+        ),
+      );
+      await repo1.logout();
+
+      // Re-login as rider on same repository
+      await repo1.loginWithPhoneOtp(phone: '+919900000002', otp: '123456');
+      final sameSessionSettings = await repo1.watchSettings().first;
+      expect(sameSessionSettings.lockoutHourIst, 18);
+      expect(sameSessionSettings.lockoutMinuteIst, 45);
+      expect(sameSessionSettings.cutoffHourIst, 21);
+
+      // Simulate full app restart
+      final repo2 = LocalDairyRepository(persistToPrefs: true);
+      await repo2.init();
+      final restartedSettings = await repo2.watchSettings().first;
+      expect(restartedSettings.lockoutHourIst, 18);
+      expect(restartedSettings.lockoutMinuteIst, 45);
+      expect(restartedSettings.offlineGraceMinutes, 40);
+    });
   });
 }

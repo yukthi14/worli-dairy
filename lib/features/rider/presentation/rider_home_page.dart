@@ -45,7 +45,8 @@ class _RiderHomePageState extends State<RiderHomePage> {
         },
         builder: (context, state) {
           final stops = state.effectiveStops;
-          final isLocked = IstClock.isAfterLockout(state.settings);
+          final isLocked =
+              state.settingsLoaded && IstClock.isAfterLockout(state.settings);
           final pendingCount =
               stops.where((s) => s.status == DeliveryStatus.pending).length;
 

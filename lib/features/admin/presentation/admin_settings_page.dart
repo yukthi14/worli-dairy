@@ -12,19 +12,18 @@ class AdminSettingsPage extends StatefulWidget {
 }
 
 class _AdminSettingsPageState extends State<AdminSettingsPage> {
-  late int _cutoffHour;
-  late int _cutoffMinute;
-  late int _lockoutHour;
-  late int _lockoutMinute;
-  late int _graceMins;
-  late TextEditingController _razorpayKeyController;
-  bool _initialized = false;
+  late int _cutoffHour = 20;
+  late int _cutoffMinute = 0;
+  late int _lockoutHour = 7;
+  late int _lockoutMinute = 0;
+  late int _graceMins = 30;
+  final TextEditingController _razorpayKeyController = TextEditingController();
+  AppSettings? _syncedSettings;
+  bool _dirty = false;
 
   @override
   void dispose() {
-    if (_initialized) {
-      _razorpayKeyController.dispose();
-    }
+    _razorpayKeyController.dispose();
     super.dispose();
   }
 
@@ -34,15 +33,14 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
       appBar: AppBar(title: const Text('Cutoff & Lockout Settings')),
       body: BlocBuilder<AdminBloc, AdminState>(
         builder: (context, state) {
-          if (!_initialized) {
+          if (!_dirty && _syncedSettings != state.settings) {
             _cutoffHour = state.settings.cutoffHourIst;
             _cutoffMinute = state.settings.cutoffMinuteIst;
             _lockoutHour = state.settings.lockoutHourIst;
             _lockoutMinute = state.settings.lockoutMinuteIst;
             _graceMins = state.settings.offlineGraceMinutes;
-            _razorpayKeyController =
-                TextEditingController(text: state.settings.razorpayKeyId);
-            _initialized = true;
+            _razorpayKeyController.text = state.settings.razorpayKeyId;
+            _syncedSettings = state.settings;
           }
 
           return ListView(
@@ -84,6 +82,7 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
                           );
                           if (picked != null) {
                             setState(() {
+                              _dirty = true;
                               _cutoffHour = picked.hour;
                               _cutoffMinute = picked.minute;
                             });
@@ -112,6 +111,7 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
                           );
                           if (picked != null) {
                             setState(() {
+                              _dirty = true;
                               _lockoutHour = picked.hour;
                               _lockoutMinute = picked.minute;
                             });
@@ -140,12 +140,15 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
                         divisions: 5,
                         label: '$_graceMins min',
                         activeColor: AppColors.navyBlue,
-                        onChanged: (v) =>
-                            setState(() => _graceMins = v.round()),
+                        onChanged: (v) => setState(() {
+                          _dirty = true;
+                          _graceMins = v.round();
+                        }),
                       ),
                       const Divider(),
                       TextField(
                         controller: _razorpayKeyController,
+                        onChanged: (_) => _dirty = true,
                         decoration: const InputDecoration(
                           labelText: 'Razorpay Key ID (e.g. rzp_test_...)',
                           hintText: 'Enter Razorpay Key ID for checkout',
@@ -154,18 +157,20 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
                       const SizedBox(height: 12),
                       ElevatedButton(
                         onPressed: () {
+                          final updated = AppSettings(
+                            cutoffHourIst: _cutoffHour,
+                            cutoffMinuteIst: _cutoffMinute,
+                            lockoutHourIst: _lockoutHour,
+                            lockoutMinuteIst: _lockoutMinute,
+                            offlineGraceMinutes: _graceMins,
+                            razorpayKeyId: _razorpayKeyController.text.trim(),
+                          );
+                          setState(() {
+                            _dirty = false;
+                            _syncedSettings = updated;
+                          });
                           context.read<AdminBloc>().add(
-                                AdminSettingsUpdated(
-                                  AppSettings(
-                                    cutoffHourIst: _cutoffHour,
-                                    cutoffMinuteIst: _cutoffMinute,
-                                    lockoutHourIst: _lockoutHour,
-                                    lockoutMinuteIst: _lockoutMinute,
-                                    offlineGraceMinutes: _graceMins,
-                                    razorpayKeyId:
-                                        _razorpayKeyController.text.trim(),
-                                  ),
-                                ),
+                                AdminSettingsUpdated(updated),
                               );
                         },
                         child: const Text('Save Operational Settings'),

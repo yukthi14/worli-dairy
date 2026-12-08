@@ -26,12 +26,29 @@ class FirebaseDairyRepository implements DairyRepository {
   Future<void> init() async {
     await _fallback.init();
     try {
+      final prefs = await SharedPreferences.getInstance();
+      final rawSettings = prefs.getString(_cachedSettingsKey);
+      if (rawSettings != null && rawSettings.isNotEmpty) {
+        final cached = AppSettings.fromMap(
+          Map<String, dynamic>.from(jsonDecode(rawSettings) as Map),
+        );
+        _latestSettings = cached;
+        await _fallback.updateSettings(cached);
+      }
+    } catch (_) {}
+    try {
       await _ensureAuthSession();
-      await _db
+      final settingsSnap = await _db
           .collection('settings')
           .doc('app')
           .get(const GetOptions(source: Source.server))
           .timeout(const Duration(seconds: 2));
+      if (settingsSnap.exists && settingsSnap.data() != null) {
+        await _persistCachedSettings(
+          AppSettings.fromMap(settingsSnap.data()!),
+          syncFallback: true,
+        );
+      }
       _firestoreWritable = true;
     } catch (_) {
       _firestoreWritable = false;
@@ -43,10 +60,26 @@ class FirebaseDairyRepository implements DairyRepository {
   final LocalDairyRepository _fallback;
   static const _activeUidKey = 'dd_active_firebase_uid';
   static const _cachedUserKey = 'dd_cached_user_profile_v1';
+  static const _cachedSettingsKey = 'dd_cached_settings_v1';
 
+  AppSettings? _latestSettings;
   bool _seededChecked = false;
   bool _firestoreWritable = true;
   final _fallbackModeTick = StreamController<void>.broadcast();
+
+  Future<void> _persistCachedSettings(
+    AppSettings settings, {
+    bool syncFallback = true,
+  }) async {
+    _latestSettings = settings;
+    if (syncFallback) {
+      await _fallback.updateSettings(settings);
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_cachedSettingsKey, jsonEncode(settings.toMap()));
+    } catch (_) {}
+  }
 
   void _markFirestoreUnavailable() {
     if (_firestoreWritable) {
@@ -96,17 +129,21 @@ class FirebaseDairyRepository implements DairyRepository {
   }
 
   Future<AppSettings> _fetchSettings() async {
-    try {
-      final snap = await _db
-          .collection('settings')
-          .doc('app')
-          .get()
-          .timeout(const Duration(seconds: 3));
-      if (snap.exists && snap.data() != null) {
-        return AppSettings.fromMap(snap.data()!);
-      }
-    } catch (_) {}
-    return const AppSettings();
+    if (_firestoreWritable) {
+      try {
+        final snap = await _db
+            .collection('settings')
+            .doc('app')
+            .get()
+            .timeout(const Duration(seconds: 3));
+        if (snap.exists && snap.data() != null) {
+          final parsed = AppSettings.fromMap(snap.data()!);
+          await _persistCachedSettings(parsed, syncFallback: true);
+          return parsed;
+        }
+      } catch (_) {}
+    }
+    return _latestSettings ?? await _fallback.watchSettings().first;
   }
 
   Future<void> _ensureSeeded() async {
@@ -371,11 +408,16 @@ class FirebaseDairyRepository implements DairyRepository {
 
   @override
   Stream<AppSettings> watchSettings() => _streamWithFallback(
-        _db.collection('settings').doc('app').snapshots().map(
-              (s) => s.exists && s.data() != null
-                  ? AppSettings.fromMap(s.data()!)
-                  : const AppSettings(),
-            ),
+        _db.collection('settings').doc('app').snapshots().asyncMap((s) async {
+          if (s.exists && s.data() != null) {
+            final parsed = AppSettings.fromMap(s.data()!);
+            if (_latestSettings != parsed) {
+              unawaited(_persistCachedSettings(parsed, syncFallback: true));
+            }
+            return parsed;
+          }
+          return _latestSettings ?? await _fallback.watchSettings().first;
+        }),
         _fallback.watchSettings,
       );
 
@@ -1661,10 +1703,19 @@ class FirebaseDairyRepository implements DairyRepository {
       );
 
   @override
-  Future<void> updateSettings(AppSettings settings) => _withFallback(
-        () => _db.collection('settings').doc('app').set(settings.toMap()),
-        () => _fallback.updateSettings(settings),
-      );
+  Future<void> updateSettings(AppSettings settings) async {
+    await _persistCachedSettings(settings, syncFallback: true);
+    if (!_firestoreWritable) return;
+    try {
+      await _db
+          .collection('settings')
+          .doc('app')
+          .set(settings.toMap())
+          .timeout(const Duration(seconds: 4));
+    } catch (_) {
+      _markFirestoreUnavailable();
+    }
+  }
 
   @override
   Future<int> runLockoutSweep(String dateStr) => _withFallback(
