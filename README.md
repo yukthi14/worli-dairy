@@ -10,7 +10,7 @@ All test accounts use **Fixed Mock OTP: `123456`** (configurable in `lib/core/co
 
 | Role | Account State | Login (phone or email) | Password or OTP |
 | :--- | :--- | :--- | :--- |
-| **Consumer** | Active subscription, wallet balance (`₹420`), 30-day streak, 7 days of history | `+919800000001` | `123456` |
+| **Consumer** | Active subscription, wallet balance (`₹620`), 30-day streak, 7 days of history | `+919800000001` | `123456` |
 | **Consumer** | New account with no subscription | `+919800000002` | `123456` |
 | **Rider** | Has a route assigned for today (`rider_1`, 10 stops) | `+919900000002` | `123456` |
 | **Admin** | Full access (Mobile Admin Panel) | `+919900000001` | `123456` |
