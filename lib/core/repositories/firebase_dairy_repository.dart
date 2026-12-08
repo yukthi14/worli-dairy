@@ -63,6 +63,8 @@ class FirebaseDairyRepository implements DairyRepository {
   static const _cachedSettingsKey = 'dd_cached_settings_v1';
 
   AppSettings? _latestSettings;
+  Duration? _serverClockOffset;
+  DateTime? _lastClockSyncLocalUtc;
   bool _seededChecked = false;
   bool _firestoreWritable = true;
   final _fallbackModeTick = StreamController<void>.broadcast();
@@ -94,7 +96,7 @@ class FirebaseDairyRepository implements DairyRepository {
   ) async {
     if (!_firestoreWritable) return local();
     try {
-      return await remote().timeout(const Duration(seconds: 4));
+      return await remote().timeout(const Duration(seconds: 12));
     } catch (_) {
       _markFirestoreUnavailable();
       return local();
@@ -112,8 +114,15 @@ class FirebaseDairyRepository implements DairyRepository {
 
   /// Fetches authoritative UTC time from Firestore server so device clock
   /// manipulation cannot bypass 8:00 PM cutoff or 7:00 AM lockout.
+  /// Caches offset for 60 seconds so transactions don't waste extra roundtrips.
   Future<DateTime> _serverNowUtc() async {
-    if (!_firestoreWritable) return DateTime.now().toUtc();
+    final localNow = DateTime.now().toUtc();
+    if (!_firestoreWritable) return localNow;
+    if (_serverClockOffset != null &&
+        _lastClockSyncLocalUtc != null &&
+        localNow.difference(_lastClockSyncLocalUtc!).inSeconds < 60) {
+      return localNow.add(_serverClockOffset!);
+    }
     try {
       final ref = _db.collection('serverClock').doc('now');
       await ref
@@ -123,9 +132,14 @@ class FirebaseDairyRepository implements DairyRepository {
           .get(const GetOptions(source: Source.server))
           .timeout(const Duration(seconds: 3));
       final ts = snap.data()?['ts'] as Timestamp?;
-      if (ts != null) return ts.toDate().toUtc();
+      if (ts != null) {
+        final serverUtc = ts.toDate().toUtc();
+        _serverClockOffset = serverUtc.difference(DateTime.now().toUtc());
+        _lastClockSyncLocalUtc = DateTime.now().toUtc();
+        return serverUtc;
+      }
     } catch (_) {}
-    return DateTime.now().toUtc();
+    return localNow;
   }
 
   Future<AppSettings> _fetchSettings() async {
@@ -190,7 +204,7 @@ class FirebaseDairyRepository implements DairyRepository {
       if (!_firestoreWritable) {
         startFallback();
       } else {
-        timeoutTimer = Timer(const Duration(milliseconds: 1200), () {
+        timeoutTimer = Timer(const Duration(milliseconds: 3000), () {
           if (!receivedValidFirestore) {
             startFallback();
           }
@@ -349,6 +363,7 @@ class FirebaseDairyRepository implements DairyRepository {
       name: name,
     );
 
+    _fallback.syncCachedUser(user);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_activeUidKey, user.uid);
     await prefs.setString(_cachedUserKey, jsonEncode(user.toMap()));
@@ -388,6 +403,7 @@ class FirebaseDairyRepository implements DairyRepository {
             .timeout(const Duration(seconds: 3));
         if (snap.exists && snap.data() != null) {
           final fresh = UserProfile.fromMap(snap.data()!);
+          _fallback.syncCachedUser(fresh);
           await prefs.setString(_cachedUserKey, jsonEncode(fresh.toMap()));
           return fresh;
         }
@@ -424,11 +440,14 @@ class FirebaseDairyRepository implements DairyRepository {
   @override
   Stream<UserProfile?> watchUser(String uid) => _streamWithFallback(
         _db.collection('users').doc(uid).snapshots().map((s) {
-          if (!s.exists || s.data() == null || s.metadata.isFromCache) {
+          if (!s.exists || s.data() == null) {
             return null;
           }
           final u = UserProfile.fromMap(s.data()!);
-          unawaited(_cacheUserProfile(u));
+          if (!s.metadata.isFromCache) {
+            _fallback.syncCachedUser(u);
+            unawaited(_cacheUserProfile(u));
+          }
           return u;
         }),
         () => _fallback.watchUser(uid).map((u) {
@@ -947,7 +966,9 @@ class FirebaseDairyRepository implements DairyRepository {
           final nowUtc = await _serverNowUtc();
           final istDate = IstClock.todayDateStr(nowUtc);
 
-          return _db.runTransaction((tx) async {
+          UserProfile? updatedUser;
+          final result = await _db.runTransaction((tx) async {
+            // Firestore requires ALL reads (tx.get) BEFORE any writes (tx.set / tx.update).
             final orderRef = _db.collection('razorpayOrders').doc(orderId);
             final orderSnap = await tx.get(orderRef);
             if (!orderSnap.exists || orderSnap.data() == null) {
@@ -969,10 +990,23 @@ class FirebaseDairyRepository implements DairyRepository {
             }
             final user = UserProfile.fromMap(userSnap.data()!);
 
+            final offerId = orderData['appliedOfferId'] as String?;
+            DocumentReference<Map<String, dynamic>>? offerRef;
+            Offer? offer;
+            if (offerId != null) {
+              offerRef = _db.collection('offers').doc(offerId);
+              final offerSnap = await tx.get(offerRef);
+              if (offerSnap.exists && offerSnap.data() != null) {
+                offer = Offer.fromMap(offerSnap.data()!);
+              }
+            }
+
             final amountInr = (orderData['amountInr'] as num).toDouble();
             var balance = user.walletBalance + amountInr;
             var bonusCredited = 0.0;
+            final usedMap = Map<String, int>.from(user.usedOfferCounts);
 
+            // Writes start here after all tx.get calls complete.
             tx.set(
               txRef,
               WalletTransaction(
@@ -989,47 +1023,49 @@ class FirebaseDairyRepository implements DairyRepository {
               ).toMap(),
             );
 
-            final offerId = orderData['appliedOfferId'] as String?;
-            if (offerId != null) {
-              final offerRef = _db.collection('offers').doc(offerId);
-              final offerSnap = await tx.get(offerRef);
-              if (offerSnap.exists && offerSnap.data() != null) {
-                final offer = Offer.fromMap(offerSnap.data()!);
-                final used = user.usedOfferCounts[offer.id] ?? 0;
-                if (offer.isActive && used < offer.usageLimitPerCustomer) {
-                  final bonus =
-                      (orderData['previewBonusInr'] as num?)?.toDouble() ?? 0;
-                  if (bonus > 0) {
-                    bonusCredited = bonus;
-                    balance += bonus;
-                    final offerKey = 'offer_${offer.id}_$paymentId';
-                    tx.set(
-                      _db.collection('walletTransactions').doc(offerKey),
-                      WalletTransaction(
-                        id: offerKey,
-                        userId: userId,
-                        type: WalletTxType.offer,
-                        amount: bonus,
-                        title: 'Offer Credit',
-                        description: offer.title,
-                        referenceId: offer.id,
-                        idempotencyKey: offerKey,
-                        createdAt: nowUtc.toIso8601String(),
-                        istDate: istDate,
-                      ).toMap(),
-                    );
-                    tx.update(offerRef, {
-                      'usedCount': offer.usedCount + 1,
-                      'totalDiscountGiven': offer.totalDiscountGiven + bonus,
-                    });
-                    tx.update(userRef, {'usedOfferCounts.${offer.id}': used + 1});
-                  }
+            if (offer != null && offerRef != null) {
+              final used = usedMap[offer.id] ?? 0;
+              if (offer.isActive && used < offer.usageLimitPerCustomer) {
+                final bonus =
+                    (orderData['previewBonusInr'] as num?)?.toDouble() ?? 0;
+                if (bonus > 0) {
+                  bonusCredited = bonus;
+                  balance += bonus;
+                  usedMap[offer.id] = used + 1;
+                  final offerKey = 'offer_${offer.id}_$paymentId';
+                  tx.set(
+                    _db.collection('walletTransactions').doc(offerKey),
+                    WalletTransaction(
+                      id: offerKey,
+                      userId: userId,
+                      type: WalletTxType.offer,
+                      amount: bonus,
+                      title: 'Offer Credit',
+                      description: offer.title,
+                      referenceId: offer.id,
+                      idempotencyKey: offerKey,
+                      createdAt: nowUtc.toIso8601String(),
+                      istDate: istDate,
+                    ).toMap(),
+                  );
+                  tx.update(offerRef, {
+                    'usedCount': offer.usedCount + 1,
+                    'totalDiscountGiven': offer.totalDiscountGiven + bonus,
+                  });
                 }
               }
             }
 
-            tx.update(userRef, {'walletBalance': balance});
+            tx.update(userRef, {
+              'walletBalance': balance,
+              'usedOfferCounts': usedMap,
+            });
             tx.update(orderRef, {'status': 'paid', 'paymentId': paymentId});
+
+            updatedUser = user.copyWith(
+              walletBalance: balance,
+              usedOfferCounts: usedMap,
+            );
 
             return ActionResult(
               ok: true,
@@ -1038,6 +1074,12 @@ class FirebaseDairyRepository implements DairyRepository {
                   : 'Recharged ₹${amountInr.toInt()} successfully!',
             );
           });
+
+          if (updatedUser != null) {
+            _fallback.syncCachedUser(updatedUser!);
+            await _cacheUserProfile(updatedUser!);
+          }
+          return result;
         },
         () => _fallback.verifyRazorpayPayment(
           userId: userId,

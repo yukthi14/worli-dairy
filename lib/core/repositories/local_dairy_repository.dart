@@ -911,6 +911,20 @@ class LocalDairyRepository implements DairyRepository {
     _emit();
   }
 
+  void syncCachedUser(UserProfile user) {
+    final idx = _users.indexWhere((u) => u.uid == user.uid);
+    if (idx >= 0) {
+      if (_users[idx] == user) return;
+      _users[idx] = user;
+    } else {
+      _users.add(user);
+    }
+    if (_currentUser?.uid == user.uid) {
+      _currentUser = user;
+    }
+    _emit();
+  }
+
   @override
   Stream<List<UserProfile>> watchAllUsers() =>
       _reactive(() => List.of(_users));
